@@ -67,8 +67,8 @@ export const encodeCommon = {
 export const filterChains = {
   anime: {
     comment:
-      '2D/立绘/壁纸档：16bit 中间态 deband + 补噪掩蔽 + 误差扩散抖动。deband 强度对应 f3kdb 保守档',
-    vf: 'scale={W}:{H}:flags=lanczos+accurate_rnd+full_chroma_int,format=yuv444p16,deband=1thr=0.012:2thr=0.012:3thr=0.012:range=20:blur=1,noise=c0s=5:c0f=t+u,scale={W}:{H}:sws_dither=3,format=yuv420p',
+      '2D/立绘/壁纸档：16bit 中间态 deband + 误差扩散抖动。deband 强度对应 f3kdb 保守档',
+    vf: 'scale={W}:{H}:flags=lanczos+accurate_rnd+full_chroma_int,format=yuv444p16,deband=1thr=0.012:2thr=0.012:3thr=0.012:range=20:blur=1,scale={W}:{H}:sws_dither=3,format=yuv420p',
     sws_dither: 'error_diffusion',
   },
   film: {
@@ -202,7 +202,7 @@ export function buildEncodeArgs (
   }
 
   return [
-    // filter_threads 与 x264 线程同钳：scale/deband/noise 都是 slice 多线程滤镜，
+    // filter_threads 与 x264 线程同钳：scale/deband 都是 slice 多线程滤镜，
     // 同样会把 wasm 定长 pthread 池请求爆掉
     ...(options.threads ? ['-filter_threads', String(options.threads)] : []),
     '-vf', vf,

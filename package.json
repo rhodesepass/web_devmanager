@@ -13,6 +13,7 @@
     "lint:fix": "eslint --fix",
     "deploy": "bash scripts/deploy.sh",
     "test": "vitest run",
+    "test:fixtures": "node scripts/makeTestFixtures.mjs",
     "postinstall": "node scripts/syncFfmpegCore.mjs",
     "mcp": "ruler apply",
     "mcp:revert": "ruler revert"

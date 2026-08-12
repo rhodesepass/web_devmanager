@@ -41,6 +41,11 @@ import {
   saveAsset,
   saveProjectJson,
 } from '@/utils/editorDb'
+import {
+  classifyMediaKind,
+  explainVideoFailure,
+  precheckVideoImport,
+} from '@/utils/mediaSupport'
 import { useNotifications } from './useNotifications'
 
 /** UI 层持有的素材运行时引用（core 不认识 File/DOM，这里是唯一存放处） */
@@ -345,13 +350,22 @@ export function useEditorProject () {
   // ---- 素材箱 ----
 
   async function importAsset (file: File): Promise<AssetMeta> {
+    const isVideo = await classifyMediaKind(file) === 'video'
+    if (isVideo) {
+      const blocked = await precheckVideoImport(file)
+      if (blocked) {
+        throw blocked
+      }
+    }
+
     const objectUrl = URL.createObjectURL(file)
-    const isVideo = file.type.startsWith('video/')
     let meta: AssetMeta
     let media: AssetMedia
     try {
       if (isVideo) {
-        const video = await loadVideoMeta(objectUrl)
+        const video = await loadVideoMeta(objectUrl).catch(async () => {
+          throw await explainVideoFailure(file)
+        })
         meta = {
           id: newId('asset'),
           name: file.name,

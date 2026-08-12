@@ -3,6 +3,16 @@
  * （drm_app_neo mp4_demux.c / h264_parser.c，见 3.0 规约）。
  */
 
+import type { BoxRange } from './isobmff'
+import {
+  boxType,
+  findAllBoxes,
+  findBox,
+  findVideoTrak,
+  readU32,
+  writeU32,
+} from './isobmff'
+
 /** 设备 VDEC_OUTPUT_BUF_SIZE：单 sample 硬上限 */
 export const MAX_SAMPLE_SIZE = 512 * 1024
 /** avcC（extradata）上限 */
@@ -26,76 +36,6 @@ export interface Mp4VerifyResult {
   summary: Mp4Summary | null
 }
 
-interface BoxRange {
-  type: string
-  /** 载荷起点（跳过 box 头） */
-  start: number
-  end: number
-}
-
-function readU32 (data: Uint8Array, offset: number): number {
-  return (
-    (data[offset] << 24 | data[offset + 1] << 16 | data[offset + 2] << 8 | data[offset + 3]) >>> 0
-  )
-}
-
-function boxType (data: Uint8Array, offset: number): string {
-  return String.fromCodePoint(data[offset], data[offset + 1], data[offset + 2], data[offset + 3])
-}
-
-/** 遍历 [start, end) 内的一层 box */
-function* iterBoxes (data: Uint8Array, start: number, end: number): Generator<BoxRange> {
-  let offset = start
-  while (offset + 8 <= end) {
-    let size = readU32(data, offset)
-    const type = boxType(data, offset + 4)
-    let headerSize = 8
-    if (size === 1) {
-      // 64 位 largesize：高 32 位超界的文件不可能塞进内存，取低 32 位
-      headerSize = 16
-      size = readU32(data, offset + 12)
-    } else if (size === 0) {
-      size = end - offset
-    }
-    if (size < headerSize || offset + size > end) {
-      return
-    }
-    yield { type, start: offset + headerSize, end: offset + size }
-    offset += size
-  }
-}
-
-function findBox (data: Uint8Array, start: number, end: number, path: string[]): BoxRange | null {
-  let range: BoxRange | null = null
-  let s = start
-  let e = end
-  for (const segment of path) {
-    range = null
-    for (const box of iterBoxes(data, s, e)) {
-      if (box.type === segment) {
-        range = box
-        break
-      }
-    }
-    if (!range) {
-      return null
-    }
-    s = range.start
-    e = range.end
-  }
-  return range
-}
-
-function findAllBoxes (data: Uint8Array, start: number, end: number, type: string): BoxRange[] {
-  const out: BoxRange[] = []
-  for (const box of iterBoxes(data, start, end)) {
-    if (box.type === type) {
-      out.push(box)
-    }
-  }
-  return out
-}
-
 export function verifyMp4 (data: Uint8Array): Mp4VerifyResult {
   const errors: string[] = []
   const warnings: string[] = []
@@ -108,15 +48,7 @@ export function verifyMp4 (data: Uint8Array): Mp4VerifyResult {
     errors.push('检测到 moof：设备不支持 fragmented MP4')
   }
 
-  // 找第一条 video trak（与设备 demuxer 行为一致）
-  let videoTrak: BoxRange | null = null
-  for (const trak of findAllBoxes(data, moov.start, moov.end, 'trak')) {
-    const hdlr = findBox(data, trak.start, trak.end, ['mdia', 'hdlr'])
-    if (hdlr && boxType(data, hdlr.start + 8) === 'vide') {
-      videoTrak = trak
-      break
-    }
-  }
+  const videoTrak = findVideoTrak(data, moov)
   if (!videoTrak) {
     return { ok: false, errors: ['没有视频轨'], warnings, summary: null }
   }
@@ -233,14 +165,7 @@ export function normalizeCfrStts (data: Uint8Array): boolean {
   if (!moov) {
     return false
   }
-  let videoTrak: BoxRange | null = null
-  for (const trak of findAllBoxes(data, moov.start, moov.end, 'trak')) {
-    const hdlr = findBox(data, trak.start, trak.end, ['mdia', 'hdlr'])
-    if (hdlr && boxType(data, hdlr.start + 8) === 'vide') {
-      videoTrak = trak
-      break
-    }
-  }
+  const videoTrak = findVideoTrak(data, moov)
   if (!videoTrak) {
     return false
   }
@@ -285,13 +210,6 @@ export function normalizeCfrStts (data: Uint8Array): boolean {
     writeU32(data, mdhd.start + 16, duration)
   }
   return true
-}
-
-function writeU32 (data: Uint8Array, offset: number, value: number): void {
-  data[offset] = (value >>> 24) & 0xFF
-  data[offset + 1] = (value >>> 16) & 0xFF
-  data[offset + 2] = (value >>> 8) & 0xFF
-  data[offset + 3] = value & 0xFF
 }
 
 function checkTiming (

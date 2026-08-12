@@ -52,6 +52,29 @@
       {{ error }}
     </v-alert>
 
+    <!-- 面板只有 200 出头的宽度，装不下命令行，详情放对话框 -->
+    <v-alert
+      v-if="importProblem"
+      class="mb-2"
+      closable
+      density="compact"
+      type="error"
+      variant="tonal"
+      @click:close="importProblem = null"
+    >
+      <div class="text-caption">{{ importProblem.summary }}</div>
+
+      <v-btn
+        class="mt-1"
+        density="comfortable"
+        size="x-small"
+        variant="tonal"
+        @click="problemDialog = true"
+      >
+        查看转码命令
+      </v-btn>
+    </v-alert>
+
     <div v-if="project.assets.length === 0" class="text-caption text-medium-emphasis text-center py-6">
       素材箱为空。<br>导入后可多次拖到时间轴复用。
     </div>
@@ -106,6 +129,40 @@
       {{ usageText }}
     </div>
 
+    <v-dialog v-model="problemDialog" max-width="560">
+      <v-card v-if="importProblem" rounded="lg">
+        <v-card-title class="d-flex align-start ga-3 pa-4 pb-2">
+          <v-avatar color="error" size="36" variant="tonal">
+            <v-icon icon="mdi-video-off-outline" size="20" />
+          </v-avatar>
+
+          <div class="text-body-1 font-weight-medium pt-2">{{ importProblem.summary }}</div>
+        </v-card-title>
+
+        <v-card-text class="pa-4 pt-2">
+          <p class="text-body-2 mb-3">{{ importProblem.detail }}</p>
+
+          <div class="transcode-block">
+            <div class="transcode-block__header">
+              <span class="text-caption font-weight-medium">在素材所在目录执行</span>
+
+              <v-btn density="compact" size="small" variant="text" @click="copyCommand">
+                <v-icon icon="mdi-content-copy" size="14" start />
+                复制
+              </v-btn>
+            </div>
+
+            <pre class="transcode-block__body">{{ importProblem.command }}</pre>
+          </div>
+        </v-card-text>
+
+        <v-card-actions>
+          <v-spacer />
+          <v-btn size="small" variant="text" @click="problemDialog = false">关闭</v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
+
     <v-dialog v-model="removeDialog" max-width="360">
       <v-card v-if="removeTarget">
         <v-card-title class="text-body-1">删除素材</v-card-title>
@@ -126,11 +183,14 @@
 </template>
 
 <script setup lang="ts">
+  import type { TranscodeHint } from '@/editor-core/mediaProbe'
   import type { AssetMeta } from '@/editor-core/model'
   import { onMounted, ref } from 'vue'
   import { useEditorPlayback } from '@/composables/useEditorPlayback'
   import { useEditorProject } from '@/composables/useEditorProject'
+  import { useNotifications } from '@/composables/useNotifications'
   import { canPlaceClip } from '@/editor-core/clipOps'
+  import { MediaImportError } from '@/editor-core/mediaProbe'
   import { DEFAULT_IMAGE_CLIP_US, MIN_CLIP_US } from '@/editor-core/model'
   import { estimateUsage } from '@/utils/editorDb'
   import { formatUs } from './timeFormat'
@@ -148,10 +208,13 @@
     draggingAssetId,
   } = useEditorProject()
   const { playheadUs } = useEditorPlayback()
+  const { notify } = useNotifications()
 
   const videoInput = ref<HTMLInputElement>()
   const imageInput = ref<HTMLInputElement>()
   const error = ref('')
+  const importProblem = ref<TranscodeHint | null>(null)
+  const problemDialog = ref(false)
   const usageText = ref('')
 
   async function onPick (event: Event) {
@@ -162,11 +225,30 @@
       return
     }
     error.value = ''
+    importProblem.value = null
     try {
       await importAsset(file)
       void refreshUsage()
     } catch (error_) {
-      error.value = error_ instanceof Error ? error_.message : String(error_)
+      if (error_ instanceof MediaImportError) {
+        importProblem.value = error_.hint
+        problemDialog.value = true
+      } else {
+        error.value = error_ instanceof Error ? error_.message : String(error_)
+      }
+    }
+  }
+
+  async function copyCommand () {
+    const command = importProblem.value?.command
+    if (!command) {
+      return
+    }
+    try {
+      await navigator.clipboard.writeText(command)
+      notify('命令已复制', 'success', 2000)
+    } catch {
+      notify('复制失败，请手动选择文本', 'warning')
     }
   }
 
@@ -290,5 +372,32 @@
 .asset-actions :deep(.v-btn) {
   width: 22px;
   height: 22px;
+}
+
+.transcode-block {
+  overflow: hidden;
+  border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
+  border-radius: 6px;
+}
+
+.transcode-block__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 4px 2px 8px;
+  background: rgba(var(--v-theme-on-surface), 0.04);
+}
+
+.transcode-block__body {
+  margin: 0;
+  padding: 8px;
+  max-height: 140px;
+  overflow: auto;
+  font-size: 0.68rem;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-all;
+  user-select: all;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 </style>

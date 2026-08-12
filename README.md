@@ -68,8 +68,13 @@ npm run build
 - `npm run type-check`
 - `npm run lint`
 - `npm run lint:fix`
+- `npm test`
+- `npm run test:fixtures`
 - `npm run mcp`
 - `npm run mcp:revert`
+
+媒体相关单测依赖 `src/editor-core/__fixtures__/` 下的样本文件，这些文件不入库。
+克隆后先跑 `npm run test:fixtures` 生成（需要系统 ffmpeg，且带 libx264 / libx265）。
 
 ## 💪 Support Vuetify Development
 
