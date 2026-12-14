@@ -1,5 +1,5 @@
 import type { Tokens } from 'marked'
-import { Marked } from 'marked'
+import { Marked, Renderer } from 'marked'
 
 const files = import.meta.glob<string>('../manual/*.md', { query: '?raw', import: 'default', eager: true })
 const shots = import.meta.glob<string>('../manual/screens/*.webp', { query: '?url', import: 'default', eager: true })
@@ -21,6 +21,22 @@ function chapter (file: string, source: string) {
     return { title, hash: i ? '#' + title.replaceAll(/\s+/g, '') : '', text: normalize(body) }
   })
   const images: { src: string, caption: string }[] = []
+  function figure (href: string, caption: string) {
+    const src = shots['../manual/' + href]
+    if (!src) {
+      throw new Error(`${file} 缺少配图 ${href}`)
+    }
+    const index = images.push({ src, caption }) - 1
+    const wide = href.startsWith('screens/web-')
+    const label = escapeText(caption)
+    return `<figure class="${wide ? 'wide' : 'device'}">
+      <button type="button" data-shot="${index}" aria-label="放大查看${label}">
+        <img src="${escapeText(src)}" alt="${label}" ${wide ? '' : 'loading="lazy"'} decoding="async">
+      </button>
+      <figcaption>${label}</figcaption>
+    </figure>`
+  }
+
   // 只解析随站点发布的 Markdown 和截图，不接受设备文件或远端清单。
   const renderer = new Marked({
     renderer: {
@@ -37,21 +53,39 @@ function chapter (file: string, source: string) {
         }
         const figures = items.map(t => {
           const { href, text } = t as Tokens.Image
-          const src = shots['../manual/' + href]
-          if (!src) {
-            throw new Error(`${file} 缺少配图 ${href}`)
-          }
-          const index = images.push({ src, caption: text }) - 1
-          const wide = href.startsWith('screens/web-')
-          const label = escapeText(text)
-          return `<figure class="${wide ? 'wide' : 'device'}">
-            <button type="button" data-shot="${index}" aria-label="放大查看${label}">
-              <img src="${escapeText(src)}" alt="${label}" ${wide ? '' : 'loading="lazy"'} decoding="async">
-            </button>
-            <figcaption>${label}</figcaption>
-          </figure>`
+          return figure(href, text)
         })
         return '<div class="screens">' + figures.join('') + '</div>'
+      },
+      code ({ lang, text }) {
+        if (lang !== 'json epconfig') {
+          return false
+        }
+        const { overlay, name, screen } = JSON.parse(text)
+        const preview = figure('screens/pass-' + overlay.type + '.webp', name + ' · ' + screen.replace('x', ' × '))
+        return `<div class="pass-example">
+          ${preview}
+          <div>
+            <div class="actions">
+              <b>epconfig.json</b>
+              <button type="button" data-config="copy">复制</button>
+              <button type="button" data-config="save">下载 JSON</button>
+            </div>
+            <pre tabindex="0"><code>${escapeText(text)}</code></pre>
+          </div>
+        </div>`
+      },
+      table (token) {
+        if (id !== 'epconfig' || token.header[0]?.text !== '字段与类型') {
+          return false
+        }
+        return `<div class="pass-fields">
+          <div class="row">
+            <input type="search" aria-label="筛选本表字段" class="field" placeholder="筛选本表字段、用途或默认值">
+            <output class="sub">${token.rows.length} 项</output>
+          </div>
+          ${Renderer.prototype.table.call(this, token)}
+        </div>`
       },
     },
   })
@@ -71,7 +105,8 @@ export function searchManual (input: string) {
       path: '/docs/' + doc.id + s.hash,
       title: s.title,
       chapter: s.hash ? doc.name : '',
-      score: Number(normalize(s.title) === query) + Number(normalize(s.title).includes(query)),
+      score: Number(normalize(s.title) === query) + Number(normalize(s.title).includes(query))
+        + Number(doc.id === 'epconfig' && s.text.includes(`"type":"${query}"`)),
     })))
   results.sort((a, b) => b.score - a.score)
   return results

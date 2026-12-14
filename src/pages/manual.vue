@@ -55,7 +55,7 @@
         >{{ section.title }}</router-link>
       </nav>
 
-      <div class="contents" @click="follow" v-html="current.html" />
+      <div class="contents" @click="follow" @input="filterFields" v-html="current.html" />
 
       <footer class="row">
         <router-link v-if="previous" :to="'/docs/' + previous.id">← {{ previous.name }}</router-link>
@@ -103,10 +103,13 @@
 <script setup lang="ts">
   import { computed, nextTick, ref, watch } from 'vue'
   import { useRoute, useRouter } from 'vue-router'
+  import { useNotifications } from '@/composables/useNotifications'
   import { docs, searchManual } from '@/config/manual'
+  import { triggerBlobDownload } from '@/utils/zipMaterial'
 
   const route = useRoute()
   const router = useRouter()
+  const { notify } = useNotifications()
   const article = ref<HTMLElement>()
   const search = ref('')
   const expanded = ref(false)
@@ -122,11 +125,42 @@
     if (current.value.images[shot.value + offset]) shot.value += offset
   }
 
-  function follow (event: MouseEvent) {
+  function filterFields (event: Event) {
+    const input = event.target
+    if (!(input instanceof HTMLInputElement)) return
+    const fields = input.closest('.pass-fields')
+    if (!fields) return
+    const query = input.value.toLowerCase().trim()
+    let count = 0
+    for (const row of fields.querySelectorAll('tbody tr')) {
+      const matches = row.textContent.toLowerCase().includes(query)
+      row.toggleAttribute('hidden', !matches)
+      if (matches) count++
+    }
+    fields.querySelector('output')!.value = count ? count + ' 项' : '没有匹配的字段'
+  }
+
+  async function follow (event: MouseEvent) {
     const target = event.target as Element
     const button = target.closest<HTMLElement>('[data-shot]')
     if (button) {
       shot.value = Number(button.dataset.shot)
+      return
+    }
+    const action = target.closest<HTMLElement>('[data-config]')?.dataset.config
+    if (action) {
+      const code = target.closest('.pass-example')!.querySelector('code')!
+      if (action === 'save') {
+        triggerBlobDownload(new Blob([code.textContent + '\n'], { type: 'application/json' }), 'epconfig.json')
+        return
+      }
+      try {
+        await navigator.clipboard.writeText(code.textContent)
+        notify('已复制 epconfig.json', 'success', 2000)
+      } catch {
+        window.getSelection()?.selectAllChildren(code)
+        notify('已选中示例，请手动复制', 'warning')
+      }
       return
     }
     const a = target.closest('a')
@@ -190,6 +224,20 @@
 .reading :deep(.wide img) {width:auto;max-width:100%;max-height:640px;margin:auto}
 .reading :deep(.device img) {aspect-ratio:9/16;object-fit:contain;background:#0a1017}
 .reading :deep(figcaption) {margin-top:9px;font-size:13px;line-height:1.6;color:var(--muted);text-align:center}
+.reading :deep(.pass-example) {display:grid;grid-template-columns:minmax(140px,25%) minmax(0,1fr);gap:20px;margin:20px 0}
+.reading :deep(.pass-example .actions) {margin-bottom:8px;font-size:14px}
+.reading :deep(.pass-example b) {margin-right:auto;font-family:var(--mono)}
+.reading :deep(.pass-example .actions button) {color:var(--data);min-height:36px;text-decoration:underline;text-underline-offset:4px}
+.reading :deep(.pass-example pre) {max-height:340px;line-height:1.5}
+.reading :deep(.pass-example pre code) {padding:0;font:13px/1.65 var(--mono)}
+.reading :deep(.pass-fields .row) {flex-wrap:nowrap}
+.reading :deep(.pass-fields .field) {width:17em;min-width:0}
+.reading :deep(.pass-fields output) {flex-shrink:0}
+.reading :deep(.pass-fields table) {margin-top:0;table-layout:fixed}
+.reading :deep(.pass-fields th:first-child) {width:32%}
+.reading :deep(.pass-fields th:last-child) {width:24%}
+.reading :deep(.pass-fields small) {display:block;color:var(--muted);margin-top:4px}
+.reading :deep(.color-chip) {display:inline-block;width:.85em;height:.85em;margin-right:5px;vertical-align:baseline;border:1px solid var(--line)}
 .viewer {background:rgb(var(--v-theme-surface));color:rgb(var(--v-theme-on-surface))}
 .viewer img {display:block;width:100%;height:calc(100dvh - 180px);object-fit:contain;background:#080c10}
 .controls {display:flex;align-items:center;gap:6px;padding:8px}
@@ -205,6 +253,17 @@ footer {margin-top:36px;border-top:1px solid var(--line);font-size:14px}
 }
 @media(max-width:600px){
   .reading{padding:16px;font-size:15px}
+  .reading :deep(.pass-example){grid-template-columns:minmax(0,1fr);gap:10px}
+  .reading :deep(.pass-example .device){width:58%;margin-inline:auto}
+  .reading :deep(.pass-example pre){max-height:240px}
+  .reading :deep(.pass-fields .field){flex:1;font-size:14px}
+  .reading :deep(.pass-fields thead){position:absolute;clip-path:inset(50%)}
+  .reading :deep(.pass-fields tbody tr:not([hidden])){display:grid;border-top:1px solid var(--line);padding:10px 0}
+  .reading :deep(.pass-fields td){width:100%;padding:3px 0;border:0}
+  .reading :deep(.pass-fields td:first-child){display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
+  .reading :deep(.pass-fields td:last-child:not(:has(strong))::before){content:'默认值　';color:var(--muted)}
+  .reading :deep(.pass-fields small){margin:0}
+  .reading :deep(.color-chip + code){font-size:12px;padding:0;white-space:nowrap}
   .reading :deep(th),.reading :deep(td){padding:8px 5px;font-size:14px}
   .reading :deep(.screens){overflow-x:auto;justify-content:flex-start;scroll-snap-type:x proximity;padding:1px 1px 10px}
   .reading :deep(.device){flex:0 0 63%;scroll-snap-align:start}

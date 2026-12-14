@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { parseEpConfig } from '@/utils/epconfig'
 import { docs, searchManual } from './manual'
 
 describe('设备手册', () => {
@@ -44,5 +45,38 @@ describe('设备手册', () => {
     expect(searchManual('超长按')[0]?.path).toBe('/docs/gestures#超长按')
     expect(searchManual('刷新匿名id')[0]?.path).toBe('/docs/streetpass#擦身名册与未读角标')
     expect(searchManual('下滑关机')[0]?.path).toBe('/docs/gestures#关机与取消')
+  })
+
+  it('十套通行证都有独立的配置、预览、字段表和可搜索入口', () => {
+    const page = docs.find(d => d.id === 'epconfig')!
+    const examples = [...page.html.matchAll(/<pre tabindex="0"><code>([\s\S]*?)<\/code><\/pre>/g)]
+    const sizes = { arknights: 11, bluearchive: 15, endfield: 10, bangdream: 13, starrail: 13, manosaba: 13, genshin: 13, zzz: 13, wuwa: 13, danganronpa_v3: 13 }
+    expect(examples).toHaveLength(Object.keys(sizes).length)
+    expect(page.images).toHaveLength(examples.length)
+    expect(page.html.match(/data-config="copy"/g)).toHaveLength(examples.length)
+    expect(page.html.match(/data-config="save"/g)).toHaveLength(examples.length)
+    const uuids = new Set<string>()
+    const types: string[] = []
+    for (const [i, match] of examples.entries()) {
+      const raw = match[1]!.replaceAll('&quot;', '"').replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&amp;', '&')
+      const { name, uuid } = parseEpConfig(raw)
+      const { overlay: { type, options }, loop, version } = JSON.parse(raw)
+      uuids.add(uuid)
+      types.push(type)
+      expect(version).toBe(2)
+      expect(loop.file).toBeTruthy()
+      expect(options.appear_time).toBeGreaterThan(0)
+      expect(page.images[i]?.caption).toContain(name)
+      const section = searchManual(type)[0]!
+      expect(section.id).toBe('epconfig')
+      const fields = page.html.split(`<h2 id="${section.path.split('#')[1]}">`)[1]!.split('</table>')[0]!
+      expect(fields.match(/<td><code>\w+<\/code><small>/g)).toHaveLength(sizes[type as keyof typeof sizes])
+      for (const field of Object.keys(options)) {
+        expect(fields).toContain(`<td><code>${field}</code>`)
+      }
+    }
+    expect(new Set(types)).toEqual(new Set(Object.keys(sizes)))
+    expect(uuids.size).toBe(examples.length)
+    expect(searchManual('school_logo')[0]?.path).toBe('/docs/epconfig#碧蓝档案')
   })
 })
