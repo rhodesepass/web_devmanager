@@ -18,7 +18,10 @@ html.lt-light .v-application, html.sable-dark .v-application { background-image:
 html.lt-light .v-application :lang(zh) {font-family:'Jost','Noto Sans CJK SC','Microsoft YaHei',sans-serif}
 html .v-application .eyebrow, html .v-application .numeric { font-family:var(--mono); font-variant-numeric:tabular-nums }
 .eyebrow {font-size:11px;letter-spacing:.115em;font-weight:500}
-html .v-application .topbar, html .v-application .sidebar {background:var(--sheet); color:var(--ink); box-shadow:none;border-color:var(--line)}
+html .v-application .topbar, html .v-application .sidebar, html .v-application .manual-drawer {background:var(--sheet); color:var(--ink); box-shadow:none;border-color:var(--line)}
+.manual-drawer {border-left:1px solid var(--line)}
+.manual-drawer .v-navigation-drawer__content {display:flex;flex-direction:column;overflow:hidden}
+.bar-button.on {background:rgba(var(--v-theme-primary),.15)}
 .topbar {border-bottom:1px solid var(--line); padding:0 28px}
 .brand, .rail-end, .crumb, .nav-row, .link-state, .bar-button, .row, .actions, .panel-title {display:flex; align-items:center}
 .brand {justify-content:center;gap:10px;height:78px;color:var(--ink);font-size:13px;font-weight:600;text-decoration:none}

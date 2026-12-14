@@ -18,7 +18,7 @@
       <span v-else>{{ device?'正在读取擦身状态':'离线编辑 · 连接通行证后可写入名片' }}</span>
 
       <div class="actions">
-        <v-btn href="/docs/streetpass" rel="noopener" target="_blank" variant="text">擦身通信指南</v-btn>
+        <v-btn to="/docs/streetpass" variant="text">擦身通信指南</v-btn>
         <v-btn v-if="device" :loading="busy" variant="text" @click="refresh">重新读取</v-btn>
         <v-btn v-else to="/" variant="outlined">连接设备</v-btn>
       </div>

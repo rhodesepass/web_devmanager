@@ -15,7 +15,6 @@ export const groups = [
     ['/studio', 'image-frame', '开机 Logo'],
   ] },
   { title: '工具', items: [
-    ['/docs', 'book-open-page-variant-outline', '使用文档'],
     ['/app', 'cellphone-link', '手机 App'],
     ['/terminal', 'console', 'USB 终端'],
     ['/diagnostics', 'pulse', '调试工具'],

@@ -28,7 +28,7 @@ npm run dev
 ## 代码入口
 
 - `src/device` 实现系统包、应用、设置、干员和擦身协议。`src/usb` 保证 EPAS 帧请求串行化。`epnbmc ble` 是 Linux 通过本地驱动调用 BMC 的命令，网页无需蓝牙权限。
-- `src/manual/NN-topic.md` 是随站点打包的可信文档。文档使用一级标题作为目录名，文件名前两位决定顺序，`/docs/topic` 支持直达。只渲染仓库中的 Markdown。
+- `src/manual/` 是随站点打包的可信文档。子目录去掉开头的 `NN-` 后成为右侧面板里的目录树，可以继续嵌套；`NN-topic.md` 用一级标题做篇名，`topic` 仍是 `/docs/topic` 的直达 id。截图放在 `src/manual/screens/`。右上角打开文档，宽屏挤在当前功能页右边，窄屏铺满顶栏以下。搜索在构建时打进页面，不请求服务器。只渲染仓库中的 Markdown。
 - `/app` 供管理 APP 和快速上手扫码；`/pair#v=1&mode=…` 处理 ap、sta 和 ble。配对参数在 Vue Router 初始化前移出地址栏，不写入持久存储。Android App Links 通过 `/.well-known/assetlinks.json` 校验证书，网页回落到指定包名的 Intent，安装区链接不带凭据。安装包与版本信息从 [Next Android 清单](https://epmanifest.iccmc.cc/android/manifest.json) 读取。
 - `/materials/share` 只读取 [Next 素材清单](https://epmanifest.iccmc.cc/operators/next/manifest.json)，按清单地址解析封面、缩略图和循环预览。Android 原生界面共用此清单。新素材写 epconfig v3。
 - `src/components/FlashSession.vue` 负责 USB 切换、重连和校验。`src/device/bmc.ts` 验证 BMC 结构、活动槽、开机图双区记录和启动结果。`src/device/esp.ts` 负责 ESP32-C3 下载协议，使用 Espressif [esp-flasher-stub v1.0.0](https://github.com/espressif/esp-flasher-stub/releases/tag/v1.0.0) 的 C3 内存程序。MIT 许可随站点提供。

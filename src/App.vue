@@ -9,6 +9,17 @@
       </div>
 
       <v-spacer />
+
+      <button
+        aria-label="使用文档"
+        class="bar-button"
+        :class="{ on: manualOpen }"
+        title="使用文档"
+        @click="toggleManual()"
+      >
+        <v-icon>mdi-book-open-page-variant-outline</v-icon>
+      </button>
+
       <button aria-label="连接帮助" class="bar-button" title="连接帮助" @click="open()"><v-icon>mdi-help-circle-outline</v-icon></button>
 
       <button aria-label="切换主题" class="bar-button" title="切换主题" @click="toggleTheme">
@@ -40,7 +51,6 @@
           v-for="[path, icon, label] in section.items"
           :key="path"
           class="nav-row"
-          :class="{ current:path==='/docs' && route.path.startsWith('/docs/') }"
           :to="path"
           @click="mobile && (drawer = false)"
         >
@@ -53,7 +63,21 @@
       </template>
     </v-navigation-drawer>
 
-    <v-main scrollable>
+    <v-navigation-drawer
+      v-if="shell"
+      v-model="manualShown"
+      class="manual-drawer"
+      disable-resize-watcher
+      disable-route-watcher
+      location="end"
+      :mobile-breakpoint="0"
+      :order="1"
+      :width="manualWidth"
+    >
+      <ManualPanel v-if="manualOpen" />
+    </v-navigation-drawer>
+
+    <v-main :inert="manualOpen && mobile" scrollable>
       <v-container class="workspace" :class="{ edge: !shell }" fluid>
         <MobileAppNotice v-if="shell && !locked && !connected && !/^\/(?:app|pair)\/?$/.test(route.path)" />
         <router-view />
@@ -78,11 +102,13 @@
   import { useRoute, useRouter } from 'vue-router'
   import { useDisplay, useTheme } from 'vuetify'
   import silk from '@/assets/epass-next.png'
+  import ManualPanel from '@/components/ManualPanel.vue'
   import MobileAppNotice from '@/components/MobileAppNotice.vue'
   import PlatformNoticeDialog from '@/components/PlatformNoticeDialog.vue'
   import TransferLockOverlay from '@/components/TransferLockOverlay.vue'
   import { supportsDeviceRoute, useDevice } from '@/composables/useDevice'
   import { useEmbedMode } from '@/composables/useEmbedMode'
+  import { useManualPanel } from '@/composables/useManualPanel'
   import { useNotifications } from '@/composables/useNotifications'
   import { usePlatformNotice } from '@/composables/usePlatformNotice'
   import { useTransferLock } from '@/composables/useTransferLock'
@@ -98,7 +124,15 @@
   const shell = computed(() => !isEmbed.value && !route.meta.fullscreen)
   const { active: locked } = useTransferLock()
   const { show: notice, kind, dismiss, open } = usePlatformNotice(true)
-  const { smAndDown: mobile } = useDisplay()
+  const { smAndDown: mobile, width: viewport } = useDisplay()
+  const { open: manualOpen, toggle: toggleManual, close: closeManual } = useManualPanel()
+  const manualShown = computed({
+    get: () => manualOpen.value,
+    set: (value: boolean) => {
+      if (!value) void closeManual()
+    },
+  })
+  const manualWidth = computed(() => mobile.value ? Math.max(280, Math.round(viewport.value)) : 480)
   const drawer = ref(!mobile.value)
   const theme = useTheme()
   const dark = computed(() => theme.global.current.value.dark)
@@ -106,7 +140,7 @@
     title: group.title,
     items: group.items.filter(([path]) => supportsDeviceRoute(path)),
   })).filter(g => g.items.length))
-  const pageTitle = computed(() => groups.flatMap(g => [...g.items]).find(([path]) => path === route.path)?.[2] || (route.path.startsWith('/docs/') ? '使用文档' : '设备配对'))
+  const pageTitle = computed(() => groups.flatMap(g => [...g.items]).find(([path]) => path === route.path)?.[2] || '设备配对')
 
   watchEffect(() => {
     document.documentElement.classList.toggle('sable-dark', dark.value)
