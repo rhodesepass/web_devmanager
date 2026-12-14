@@ -15,8 +15,104 @@
     </div>
 
     <div class="text-caption text-medium-emphasis mt-1">
-      设备运行时叠加在 loop 上的图层，不烧进视频；预览为近似复刻
+      预览按设备 720×1280 C8 调色板与模板绘制通行证及动画；叠加层在运行时由设备合成，不烧录进循环视频。
     </div>
+
+    <template v-if="profile">
+      <v-text-field
+        class="mt-3"
+        density="compact"
+        hide-details
+        label="出现时间（秒）"
+        min="0.001"
+        :model-value="profile.appearTimeUs / 1_000_000"
+        step="0.1"
+        type="number"
+        variant="outlined"
+        @change="setAppearTime"
+      />
+
+      <div v-for="(label, key) in profileImages(profile)" :key="key" class="d-flex align-center ga-2 mt-2">
+        <v-btn prepend-icon="mdi-image-edit-outline" size="small" variant="tonal" @click="cropKey = key">
+          {{ label }}
+        </v-btn>
+
+        <template v-if="profile.images[key]">
+          <img :alt="label" class="custom-thumb" :src="profile.images[key]">
+
+          <v-btn
+            icon="mdi-close"
+            size="x-small"
+            :title="'移除' + label"
+            variant="text"
+            @click="delete profile.images[key]"
+          />
+        </template>
+      </div>
+
+      <ImageCropDialog
+        v-if="cropKey"
+        :aspect-ratio="cropKey === 'image' ? 9 / 16 : undefined"
+        :fixed-output="cropKey === 'image' ? { width: 720, height: 1280 } : undefined"
+        :max-output="cropKey === 'image' ? undefined : markSize(profile.type, cropKey)"
+        :model-value="true"
+        :online="cropKey !== 'image'"
+        :title="profileImages(profile)[cropKey]"
+        @confirm="onProfileCropped"
+        @update:model-value="cropKey = ''"
+      />
+
+      <template v-if="!profile.images.image">
+        <v-text-field
+          v-for="(label, key) in profileFields(profile.type)"
+          :key="key"
+          v-model="profile.text[key]"
+          class="mt-2"
+          density="compact"
+          hide-details
+          :label="label"
+          variant="outlined"
+        />
+
+        <v-switch
+          v-if="profile.type === 'endfield'"
+          v-model="profile.opaquePanel"
+          color="primary"
+          hide-details
+          label="不透明信息牌"
+        />
+
+        <v-select
+          v-else-if="profile.type !== 'bluearchive'"
+          v-model="profile.rating"
+          class="mt-2"
+          density="compact"
+          hide-details
+          :items="[0, 1, 2, 3, 4, 5]"
+          label="星级"
+          variant="outlined"
+        />
+
+        <div class="d-flex align-center ga-2 mt-2">
+          <input
+            aria-label="选择主题色"
+            class="color-input"
+            type="color"
+            :value="/^#[\da-f]{6}$/i.test(profile.color) ? profile.color : profiles[profile.type].color"
+            @input="profile.color = ($event.target as HTMLInputElement).value"
+          >
+
+          <v-text-field
+            v-model="profile.color"
+            density="compact"
+            hide-details="auto"
+            label="主题色 #RRGGBB"
+            :rules="[v => /^#[\da-f]{6}$/i.test(v) || '请填写六位十六进制颜色']"
+            variant="outlined"
+          />
+        </div>
+      </template>
+    </template>
 
     <template v-if="imageOverlay">
       <v-text-field
@@ -64,15 +160,14 @@
       </div>
 
       <div class="text-caption text-medium-emphasis mt-2">
-        整屏 9:16 覆盖绘制，显示时机后从底部滑入；
-        独占 254 色配额，三种叠加里色彩还原最好，透明区域保留
+        整屏 9:16 覆盖绘制，保留透明区域。
       </div>
 
       <ImageCropDialog
         v-model="imageCropDialog"
         :aspect-ratio="9 / 16"
-        :fixed-output="{ width: 360, height: 640 }"
-        hint="9:16 裁剪，输出整屏 360×640（360 档基准，720 档打包时 ×2）；透明背景保留"
+        :fixed-output="{ width: 720, height: 1280 }"
+        hint="9:16 裁剪，输出 720×1280 透明 PNG"
         title="叠加图片"
         @confirm="onImageCropped"
       />
@@ -199,8 +294,9 @@
 
       <ImageCropDialog
         v-model="logoCropDialog"
-        hint="将等比缩到 120×60 内（360 档基准，贴右下角显示）；设备端量化到 24 色，扁平色块效果最好，透明背景保留"
-        :max-output="{ width: 120, height: 60 }"
+        hint="右下角三角区域，等比缩到 224×112 以内，保留透明背景"
+        :max-output="{ width: 224, height: 112 }"
+        online
         title="自定义 Logo"
         @confirm="onLogoCropped"
         @update:model-value="onLogoCropClosed"
@@ -209,8 +305,9 @@
       <ImageCropDialog
         v-model="classCropDialog"
         :aspect-ratio="1"
-        :fixed-output="{ width: 50, height: 50 }"
-        hint="输出 50×50（360 档基准）；设备端量化到 16 色，透明背景保留"
+        :fixed-output="{ width: 100, height: 100 }"
+        hint="输出 100×100，保留透明背景"
+        online
         title="自定义职业图标"
         @confirm="onClassCropped"
         @update:model-value="onClassCropClosed"
@@ -243,9 +340,11 @@
 
 <script setup lang="ts">
   import type { LogoPreset, OperatorClass } from '@/editor-core/model'
+  import type { ProfileType } from '@/editor-core/profile'
   import { computed, ref } from 'vue'
   import { useEditorProject } from '@/composables/useEditorProject'
   import { createArknightsOverlay, createImageOverlay } from '@/editor-core/model'
+  import { createProfile, markSize, profileFields, profileImages, profiles } from '@/editor-core/profile'
   import ImageCropDialog from './ImageCropDialog.vue'
 
   const { project } = useEditorProject()
@@ -255,9 +354,21 @@
   const imageOverlay = computed(() =>
     project.value.overlay.type === 'image' ? project.value.overlay : null)
 
+  const profile = computed(() => {
+    const ov = project.value.overlay
+    return ov.type === 'none' || ov.type === 'arknights' || ov.type === 'image' ? null : ov
+  })
+  const cropKey = ref('')
+  function onProfileCropped (url: string) {
+    if (profile.value && cropKey.value) {
+      profile.value.images[cropKey.value] = url
+    }
+  }
+
   const typeOptions = [
     { title: '无', value: 'none' },
     { title: '明日方舟模板', value: 'arknights' },
+    ...Object.entries(profiles).map(([value, { title }]) => ({ title, value })),
     { title: '图片叠加', value: 'image' },
   ]
 
@@ -275,7 +386,9 @@
         break
       }
       default: {
-        project.value.overlay = { type: 'none' }
+        project.value.overlay = Object.hasOwn(profiles, type)
+          ? createProfile(type as ProfileType, profile.value)
+          : { type: 'none' }
       }
     }
   }
@@ -308,7 +421,7 @@
     { title: '无', value: 'none' },
     { title: 'Arknights', value: 'arknights' },
     { title: 'StarRail', value: 'starrail' },
-    { title: '自定义图片…', value: 'custom' },
+    { title: '本地 / 在线图标…', value: 'custom' },
   ]
 
   const classOptions = [
@@ -321,7 +434,7 @@
     { title: '医疗 medic', value: 'medic' },
     { title: '辅助 supporter', value: 'supporter' },
     { title: '特种 specialist', value: 'specialist' },
-    { title: '自定义图片…', value: 'custom' },
+    { title: '本地 / 在线图标…', value: 'custom' },
   ]
 
   // ---- 自定义图片（复用裁剪，PNG 保 alpha）----
@@ -382,12 +495,14 @@
   }
 
   function setAppearTime (event: Event) {
-    if (!overlay.value) {
-      return
-    }
-    const sec = Number((event.target as HTMLInputElement).value)
-    if (Number.isFinite(sec) && sec > 0) {
-      overlay.value.appearTimeUs = Math.round(sec * 1_000_000)
+    const target = overlay.value ?? profile.value
+    const input = event.target as HTMLInputElement
+    const us = Math.round(Number(input.value) * 1_000_000)
+    if (target) {
+      if (us > 0 && us <= 2_147_483_647) {
+        target.appearTimeUs = us
+      }
+      input.value = String(target.appearTimeUs / 1_000_000)
     }
   }
 </script>
@@ -417,6 +532,7 @@
 .custom-thumb--square {
   width: 40px;
   height: 40px;
+  object-fit: contain;
 }
 
 .custom-thumb--tall {

@@ -27,7 +27,15 @@
       <h2 class="panel-title">待发送 · {{ queue.length }}</h2>
 
       <div v-for="(item,i) in queue" :key="item.uuid" class="row">
-        <span>{{ item.name }} · {{ item.files.length }} 个文件</span>
+        <div>
+          <b>{{ item.name }}</b>
+          · {{ item.files.length }} 个文件 · {{ formatBytes(item.files.reduce((sum, f) => sum + f.data.length, 0)) }}
+          <p v-if="item.opinfo" class="sub">
+            {{ [item.opinfo.label, ...item.opinfo.fields].join(' · ') }}
+            <span v-if="item.opinfo.appearUs"> · {{ item.opinfo.appearUs / 1e6 }} 秒后入场</span>
+          </p>
+        </div>
+
         <v-btn variant="text" @click="queue.splice(i,1)">移除</v-btn>
       </div>
 
@@ -58,7 +66,13 @@
       <div v-for="item in filtered" :key="item.path" class="row">
         <div class="actions">
           <img v-if="icons[item.iconVersion]" alt="" :src="icons[item.iconVersion]" width="52"><v-icon v-else size="42">mdi-account-box-outline</v-icon>
-          <div><b>{{ item.name }}</b> · {{ item.storage.toUpperCase() }}<p class="sub">{{ item.description }}</p></div>
+
+          <div>
+            <b>{{ item.name }}</b> · {{ item.storage.toUpperCase() }}
+            <span v-if="item.bytes != null" class="numeric"> · {{ formatBytes(item.bytes) }}</span>
+            <p v-if="item.opinfo" class="sub">{{ item.opinfo.label }} · {{ item.opinfo.title }}</p>
+            <p class="sub">{{ item.description }}</p>
+          </div>
         </div>
 
         <div class="actions">
@@ -78,6 +92,7 @@
   import { manage, relative } from '@/device/next'
   import { exportOperator, type Operator, operators, publish } from '@/device/operators'
   import { MsgType } from '@/protocol'
+  import { formatBytes } from '@/utils/format'
   import { type ExtractedMaterial, extractMaterialFromZip, sanitizeZipFilename, triggerBlobDownload } from '@/utils/zipMaterial'
   const { device, devInfo, busy, task, error, lock, notify } = useNext()
   const items = shallowRef<Operator[]>([])
@@ -86,7 +101,7 @@
   const queue = ref<ExtractedMaterial[]>([])
   const storage = ref<'nand' | 'sd'>('nand')
   const search = ref('')
-  const filtered = computed(() => items.value.filter(v => (v.name + v.uuid).toLowerCase().includes(search.value.toLowerCase())))
+  const filtered = computed(() => items.value.filter(v => (v.name + v.uuid + (v.opinfo?.search ?? '')).toLowerCase().includes(search.value.toLowerCase())))
   async function choose () {
     const files = Array.from(picker.value?.files || [])
     picker.value!.value = ''
@@ -152,11 +167,15 @@
   }
   function rescan () {
     void task(async c => {
-      await manage(c, MsgType.OPERATOR_MANAGE, { action: 'rescan', storage: 'all' }); await load(c)
+      await manage(c, MsgType.OPERATOR_MANAGE, { action: 'rescan', storage: 'all' })
+      await load(c)
     }, '重扫素材')
   }
   watch(device, () => {
-    items.value = []; free(); storage.value = 'nand'; refresh()
+    items.value = []
+    free()
+    storage.value = 'nand'
+    refresh()
   }, { immediate: true })
   onUnmounted(free)
 </script>

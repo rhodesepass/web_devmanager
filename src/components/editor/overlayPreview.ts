@@ -1,4 +1,6 @@
-import type { ArknightsOverlay, LogoPreset, OperatorClass, OverlayConfig } from '@/editor-core/model'
+import type { LogoPreset, OperatorClass, OverlayConfig } from '@/editor-core/model'
+import type { ArgbImage, FontRole, GlyphRasterizer, RasterizedLine } from '@/editor-core/overlay/fbdraw'
+import type { OverlayDecodedImages } from '@/editor-core/overlay/passEngine'
 import Konva from 'konva'
 import casterIcon from '@/assets/editor/overlay/class_icons/caster.png'
 import defenderIcon from '@/assets/editor/overlay/class_icons/defender.png'
@@ -10,13 +12,11 @@ import supporterIcon from '@/assets/editor/overlay/class_icons/supporter.png'
 import vanguardIcon from '@/assets/editor/overlay/class_icons/vanguard.png'
 import arknightsLogo from '@/assets/editor/overlay/logo/arknights.png'
 import starrailLogo from '@/assets/editor/overlay/logo/starrail.png'
-import akBar from '@/assets/editor/overlay/template/ak_bar.png'
-import btmLeftBar from '@/assets/editor/overlay/template/btm_left_bar.png'
-import topLeftRect from '@/assets/editor/overlay/template/top_left_rect.png'
-import topLeftRhodes from '@/assets/editor/overlay/template/top_left_rhodes.png'
-import topRightArrow from '@/assets/editor/overlay/template/top_right_arrow.png'
-import topRightBar from '@/assets/editor/overlay/template/top_right_bar.png'
-import * as L from '@/editor-core/overlay/arknightsLayout'
+import { OVERLAY_HEIGHT, OVERLAY_WIDTH } from '@/editor-core/overlay/fbdraw'
+import { OPINFO_PASS_DURATION_US, OpinfoSession } from '@/editor-core/overlay/passEngine'
+import { fitOverlayMarks } from './fitMarks'
+import '@fontsource/bebas-neue'
+import '@fontsource/source-sans-3'
 
 export const CLASS_ICON_URLS: Record<OperatorClass, string> = {
   vanguard: vanguardIcon,
@@ -34,10 +34,172 @@ export const LOGO_URLS: Record<LogoPreset, string> = {
   starrail: starrailLogo,
 }
 
-const FONT_DISPLAY = '"Bebas Neue", sans-serif'
-const FONT_BODY = '"Source Sans 3", sans-serif'
+const FONT_STACK_DISPLAY = '"Bebas Neue", sans-serif'
+const FONT_STACK_BODY = '"Source Han Sans SC", "Noto Sans SC", "Noto Sans CJK SC", "思源黑体", "PingFang SC", "Microsoft YaHei", "Source Sans 3", sans-serif'
+const FONT_STACK_TITLE = '"Source Han Serif SC", "Noto Serif SC", "Noto Serif CJK SC", "思源宋体", "Songti SC", "SimSun", Georgia, serif'
+
+function fontCss (role: FontRole, px: number): string {
+  if (role === 'display') {
+    return `400 ${px}px ${FONT_STACK_DISPLAY}`
+  }
+  if (role === 'title') {
+    return `900 ${px}px ${FONT_STACK_TITLE}`
+  }
+  return `400 ${px}px ${FONT_STACK_BODY}`
+}
+
+class CanvasGlyphRasterizer implements GlyphRasterizer {
+  private readonly canvas: HTMLCanvasElement
+  private readonly ctx: CanvasRenderingContext2D
+  private readonly glyphWidthCache = new Map<string, number>()
+  private readonly lineCache = new Map<string, RasterizedLine>()
+
+  constructor () {
+    this.canvas = document.createElement('canvas')
+    this.canvas.width = 1024
+    this.canvas.height = 256
+    this.ctx = this.canvas.getContext('2d', { willReadFrequently: true })!
+  }
+
+  clearCaches () {
+    this.glyphWidthCache.clear()
+    this.lineCache.clear()
+  }
+
+  hasGlyph (cp: number, role: FontRole, _px: number): boolean {
+    if (cp < 0x20) {
+      return false
+    }
+    if (cp >= 0xD8_00 && cp <= 0xDF_FF) {
+      return false
+    }
+    if (cp >= 0xE0_00 && cp <= 0xF8_FF) {
+      return false
+    }
+    if (cp >= 0xF_00_00) {
+      return false
+    }
+    if (role === 'display') {
+      return cp < 0x01_00
+    }
+    // SourceHanSansSC-Regular 不含 SMP 彩色 Emoji（0x10000..0x1FFFF），设备端由 profile_glyphs 替换为中点。
+    if (cp >= 0x1_00_00 && cp < 0x2_00_00) {
+      return false
+    }
+    return true
+  }
+
+  measureGlyphWidth (cp: number, role: FontRole, px: number): number {
+    const key = `${role}:${px}:${cp}`
+    let cached = this.glyphWidthCache.get(key)
+    if (cached === undefined) {
+      this.ctx.font = fontCss(role, px)
+      cached = Math.round(this.ctx.measureText(String.fromCodePoint(cp)).width)
+      if (this.glyphWidthCache.size >= 4096) {
+        this.glyphWidthCache.clear()
+      }
+      this.glyphWidthCache.set(key, cached)
+    }
+    return cached
+  }
+
+  measureWidth (text: string, role: FontRole, px: number, letterSpace: number): number {
+    if (!text) {
+      return 0
+    }
+    if (letterSpace === 0) {
+      this.ctx.font = fontCss(role, px)
+      return Math.round(this.ctx.measureText(text).width)
+    }
+    let width = 0
+    let count = 0
+    for (const ch of text) {
+      const w = this.measureGlyphWidth(ch.codePointAt(0) ?? 0, role, px)
+      if (w > 0) {
+        width += w + letterSpace
+        count++
+      }
+    }
+    if (count > 0 && width > 0) {
+      width -= letterSpace
+    }
+    return width
+  }
+
+  rasterizeLine (text: string, role: FontRole, px: number, letterSpace: number): RasterizedLine {
+    const cacheKey = `${role}:${px}:${letterSpace}:${text}`
+    const hit = this.lineCache.get(cacheKey)
+    if (hit) {
+      return hit
+    }
+
+    const css = fontCss(role, px)
+    this.ctx.font = css
+    const m = this.ctx.measureText(text)
+    const advWidth = this.measureWidth(text, role, px, letterSpace)
+    const rightBound = letterSpace === 0
+      ? Math.max(advWidth, Math.ceil(m.actualBoundingBoxRight || 0))
+      : advWidth + Math.ceil(px * 0.2)
+    const width = Math.min(2048, Math.max(1, rightBound + 2))
+    const ascent = Math.max(Math.ceil(m.actualBoundingBoxAscent || px), px)
+    const descent = Math.max(Math.ceil(m.actualBoundingBoxDescent || Math.ceil(px * 0.35)), Math.ceil(px * 0.35))
+    const height = Math.min(512, Math.max(1, ascent + descent + 2))
+
+    if (this.canvas.width < width || this.canvas.height < height) {
+      this.canvas.width = Math.max(this.canvas.width, width)
+      this.canvas.height = Math.max(this.canvas.height, height)
+    }
+
+    this.ctx.clearRect(0, 0, width, height)
+    this.ctx.font = css
+    this.ctx.textBaseline = 'alphabetic'
+    this.ctx.fillStyle = '#ffffff'
+
+    if (letterSpace === 0) {
+      this.ctx.fillText(text, 0, ascent)
+    } else {
+      let x = 0
+      for (const ch of text) {
+        this.ctx.fillText(ch, x, ascent)
+        const gw = this.measureGlyphWidth(ch.codePointAt(0) ?? 0, role, px)
+        x += gw + letterSpace
+      }
+    }
+
+    const rgba = this.ctx.getImageData(0, 0, width, height).data
+    const alpha = new Uint8Array(width * height)
+    for (let i = 0, j = 3; i < alpha.length; i++, j += 4) {
+      alpha[i] = rgba[j]!
+    }
+
+    const line: RasterizedLine = {
+      width,
+      height,
+      baselineOffset: ascent,
+      alpha,
+    }
+    if (this.lineCache.size >= 256) {
+      const oldest = this.lineCache.keys().next().value
+      if (oldest !== undefined) {
+        this.lineCache.delete(oldest)
+      }
+    }
+    this.lineCache.set(cacheKey, line)
+    return line
+  }
+}
+
+let sharedRasterizer: CanvasGlyphRasterizer | null = null
+
+function getRasterizer (): CanvasGlyphRasterizer {
+  if (!sharedRasterizer) {
+    sharedRasterizer = new CanvasGlyphRasterizer()
+  }
+  return sharedRasterizer
+}
 
 const imageCache = new Map<string, Promise<HTMLImageElement>>()
+const argbCache = new Map<string, Promise<ArgbImage>>()
 
 function loadImage (url: string): Promise<HTMLImageElement> {
   let cached = imageCache.get(url)
@@ -48,27 +210,157 @@ function loadImage (url: string): Promise<HTMLImageElement> {
       img.addEventListener('load', () => resolve(img), { once: true })
       img.addEventListener('error', () => reject(new Error(`overlay 资源加载失败: ${url}`)), { once: true })
     })
+    if (imageCache.size >= 32) {
+      imageCache.delete(imageCache.keys().next().value!)
+    }
     imageCache.set(url, cached)
   }
   return cached
 }
 
+async function decodeArgb (url: string, mode: 'raw' | 'preset2x' | 'fullscreen'): Promise<ArgbImage> {
+  const key = `${mode}:${url}`
+  let cached = argbCache.get(key)
+  if (!cached) {
+    cached = (async () => {
+      const img = await loadImage(url)
+      let width = img.naturalWidth
+      let height = img.naturalHeight
+      let nearest = false
+      if (mode === 'preset2x') {
+        width *= 2
+        height *= 2
+        nearest = true
+      } else if (mode === 'fullscreen') {
+        if (width === 360 && height === 640) {
+          nearest = true
+        }
+        width = OVERLAY_WIDTH
+        height = OVERLAY_HEIGHT
+      }
+      const canvas = document.createElement('canvas')
+      canvas.width = Math.max(1, width)
+      canvas.height = Math.max(1, height)
+      const ctx = canvas.getContext('2d')!
+      ctx.imageSmoothingEnabled = !nearest
+      if (!nearest) {
+        ctx.imageSmoothingQuality = 'high'
+      }
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height)
+      const rgba = ctx.getImageData(0, 0, canvas.width, canvas.height).data
+      const pixels = new Uint32Array(canvas.width * canvas.height)
+      for (let i = 0, j = 0; i < pixels.length; i++, j += 4) {
+        pixels[i] = ((rgba[j + 3]! << 24) | (rgba[j]! << 16) | (rgba[j + 1]! << 8) | rgba[j + 2]!) >>> 0
+      }
+      return { width: canvas.width, height: canvas.height, pixels }
+    })()
+    if (argbCache.size >= 32) {
+      argbCache.delete(argbCache.keys().next().value!)
+    }
+    argbCache.set(key, cached)
+  }
+  return cached
+}
+
+async function decodeOverlayImages (rawOverlay: OverlayConfig): Promise<OverlayDecodedImages> {
+  if (rawOverlay.type === 'none') {
+    return {}
+  }
+  if (rawOverlay.type === 'image') {
+    return {
+      fullImage: rawOverlay.image ? await decodeArgb(rawOverlay.image, 'fullscreen') : null,
+    }
+  }
+  const overlay = await fitOverlayMarks(rawOverlay)
+  if (overlay.type === 'arknights') {
+    const logoPromise = overlay.customLogo
+      ? decodeArgb(overlay.customLogo, 'raw')
+      : (overlay.logoPreset ? decodeArgb(LOGO_URLS[overlay.logoPreset], 'preset2x') : Promise.resolve(null))
+    const classPromise = overlay.customClassIcon
+      ? decodeArgb(overlay.customClassIcon, 'raw')
+      : (overlay.classIcon ? decodeArgb(CLASS_ICON_URLS[overlay.classIcon], 'preset2x') : Promise.resolve(null))
+    const [logo, classIcon] = await Promise.all([logoPromise, classPromise])
+    return { logo, classIcon }
+  }
+  if (overlay.type === 'none' || overlay.type === 'image') {
+    return {}
+  }
+  if (overlay.type === 'bluearchive') {
+    if (overlay.images.image) {
+      return { fullImage: await decodeArgb(overlay.images.image, 'fullscreen') }
+    }
+    const [schoolLogo, clubLogo, logo] = await Promise.all([
+      overlay.images.school_logo ? decodeArgb(overlay.images.school_logo, 'raw') : Promise.resolve(null),
+      overlay.images.club_logo ? decodeArgb(overlay.images.club_logo, 'raw') : Promise.resolve(null),
+      overlay.images.logo ? decodeArgb(overlay.images.logo, 'raw') : Promise.resolve(null),
+    ])
+    return { schoolLogo, clubLogo, logo }
+  }
+  if (overlay.type === 'endfield') {
+    const [classIcon, logo] = await Promise.all([
+      overlay.images.operator_class_icon ? decodeArgb(overlay.images.operator_class_icon, 'raw') : Promise.resolve(null),
+      overlay.images.logo ? decodeArgb(overlay.images.logo, 'raw') : Promise.resolve(null),
+    ])
+    return { classIcon, logo }
+  }
+  const [icon, logo] = await Promise.all([
+    overlay.images.icon ? decodeArgb(overlay.images.icon, 'raw') : Promise.resolve(null),
+    overlay.images.logo ? decodeArgb(overlay.images.logo, 'raw') : Promise.resolve(null),
+  ])
+  return { icon, logo }
+}
+
 /**
- * arknights overlay 的 Konva 预览（表单驱动、不进关键帧/导出渲染）。
- * 坐标全按 360x640 逻辑基准画进 group，720 档由 group.scale(2) 处理。
+ * 与设备 drm_app_neo 720×1280 C8 渲染逐像素对齐的 Konva 叠加预览。
+ * group 按 360×640 逻辑坐标挂载单张 720×1280 位图，720 档下由 group.scale(2) 呈现 1:1 物理像素。
  */
 export class ArknightsOverlayPreview {
   private readonly group: Konva.Group
+  private readonly surfaceCanvas: HTMLCanvasElement
+  private readonly surfaceCtx: CanvasRenderingContext2D
+  private readonly imageData: ImageData
+  private readonly imageDataU32: Uint32Array
+  private readonly konvaImage: Konva.Image
+  private readonly session = new OpinfoSession()
+  private readonly fontsReady: Promise<unknown>
+
   private generation = 0
-  private fontsReady: Promise<unknown>
+  private prepared = false
+  private wantVisible = false
+  private wantElapsedUs = OPINFO_PASS_DURATION_US
+  private wantExitMs = -1
+  private paintedGen = -1
+  private paintedElapsedUs = -1
+  private paintedExitMs = -1
 
   constructor (layer: Konva.Layer) {
     this.group = new Konva.Group({ listening: false })
+    this.surfaceCanvas = document.createElement('canvas')
+    this.surfaceCanvas.width = OVERLAY_WIDTH
+    this.surfaceCanvas.height = OVERLAY_HEIGHT
+    this.surfaceCtx = this.surfaceCanvas.getContext('2d')!
+    this.imageData = this.surfaceCtx.createImageData(OVERLAY_WIDTH, OVERLAY_HEIGHT)
+    this.imageDataU32 = new Uint32Array(this.imageData.data.buffer)
+    this.konvaImage = new Konva.Image({
+      image: this.surfaceCanvas,
+      x: 0,
+      y: 0,
+      width: 360,
+      height: 640,
+      visible: false,
+      listening: false,
+    })
+    this.group.add(this.konvaImage)
     layer.add(this.group)
-    this.fontsReady = Promise.allSettled([
-      document.fonts.load(`${L.OPNAME_FONT_SIZE}px "Bebas Neue"`),
-      document.fonts.load(`${L.BODY_FONT_SIZE}px "Source Sans 3"`),
-    ])
+
+    this.fontsReady = typeof document !== 'undefined' && 'fonts' in document
+      ? Promise.allSettled([
+          document.fonts.load('80px "Bebas Neue"'),
+          document.fonts.load('28px "Source Sans 3"'),
+        ]).then(() => {
+          getRasterizer().clearCaches()
+        })
+      : Promise.resolve()
   }
 
   setScale (uiScale: number) {
@@ -79,220 +371,82 @@ export class ArknightsOverlayPreview {
     this.group.destroy()
   }
 
-  /** 全量重建（表单变更频率低，重建比 diff 简单可靠） */
-  async update (overlay: OverlayConfig, visible: boolean): Promise<void> {
+  /** 配置或素材名/描述变更时重新准备 C8 调色板与通行证底图 */
+  async setConfig (overlay: OverlayConfig, materialName: string, materialDescription = ''): Promise<void> {
     const gen = ++this.generation
-    this.group.destroyChildren()
-    if (!visible || overlay.type === 'none') {
-      this.group.getLayer()?.batchDraw()
-      return
-    }
-    if (overlay.type === 'image') {
-      // 固件语义：图片按原大小、屏幕左上角原点静态绘制
-      if (overlay.image) {
-        const img = await loadImage(overlay.image)
-        if (gen !== this.generation) {
-          return
-        }
-        this.group.add(new Konva.Image({
-          image: img,
-          x: 0,
-          y: 0,
-          width: img.naturalWidth,
-          height: img.naturalHeight,
-          listening: false,
-        }))
-      }
+    if (overlay.type === 'none') {
+      this.prepared = false
+      this.konvaImage.visible(false)
       this.group.getLayer()?.batchDraw()
       return
     }
     await this.fontsReady
-    const nodes = await buildNodes(overlay)
+    const images = await decodeOverlayImages(overlay)
     if (gen !== this.generation) {
       return
     }
-    for (const node of nodes) {
-      this.group.add(node)
+    this.session.prepare(overlay, materialName, materialDescription, images, getRasterizer())
+    this.prepared = true
+    this.paintedGen = -1
+    this.renderFrame(this.wantVisible, this.wantElapsedUs, this.wantExitMs)
+  }
+
+  /** 按设备时间轴同步刷新当前帧（入场 0..3s、3s 后循环待机动画，或 image 滑入位移） */
+  renderFrame (visible: boolean, elapsedUs: number, exitMs = -1) {
+    this.wantVisible = visible
+    this.wantElapsedUs = elapsedUs
+    this.wantExitMs = exitMs
+    if (!visible || !this.prepared) {
+      if (this.konvaImage.visible()) {
+        this.konvaImage.visible(false)
+        this.group.getLayer()?.batchDraw()
+      }
+      return
     }
-    this.group.getLayer()?.batchDraw()
-  }
-}
 
-async function buildNodes (config: ArknightsOverlay): Promise<Konva.Shape[]> {
-  const [rectImg, btmBarImg, topBarImg, rhodesImg, arrowImg, akBarImg] = await Promise.all([
-    loadImage(topLeftRect),
-    loadImage(btmLeftBar),
-    loadImage(topRightBar),
-    loadImage(topLeftRhodes),
-    loadImage(topRightArrow),
-    loadImage(akBar),
-  ])
-  // 自定义图（dataURL）优先于预设；dataURL 内容即缓存 key，换图自动失效
-  const logoUrl = config.customLogo ?? (config.logoPreset ? LOGO_URLS[config.logoPreset] : null)
-  const classUrl = config.customClassIcon ?? (config.classIcon ? CLASS_ICON_URLS[config.classIcon] : null)
-  const logoImg = logoUrl ? await loadImage(logoUrl) : null
-  const classImg = classUrl ? await loadImage(classUrl) : null
+    const clampedUs = Math.max(0, Math.trunc(elapsedUs))
+    const clampedExit = Math.trunc(exitMs)
+    const needPaint = this.paintedGen !== this.generation
+      || this.paintedElapsedUs !== clampedUs
+      || this.paintedExitMs !== clampedExit
 
-  const nodes: Konva.Shape[] = []
-  const img = (image: HTMLImageElement, x: number, y: number, w?: number, h?: number) =>
-    new Konva.Image({ image, x, y, width: w ?? image.naturalWidth, height: h ?? image.naturalHeight, listening: false })
-  const text = (str: string, x: number, y: number, fontSize: number, fontFamily: string) =>
-    new Konva.Text({ text: str, x, y, fontSize, fontFamily, fill: 'white', listening: false })
+    const { visible: sessionVisible, offsetY } = this.session.render(clampedUs, clampedExit)
+    if (!sessionVisible) {
+      if (this.konvaImage.visible()) {
+        this.konvaImage.visible(false)
+        this.group.getLayer()?.batchDraw()
+      }
+      return
+    }
 
-  // 静态模板图
-  const topBarX = L.OVERLAY_W - topBarImg.naturalWidth
-  nodes.push(
-    img(rectImg, L.RECT_OFFSET_X, 0),
-    img(btmBarImg, 0, L.OVERLAY_H - btmBarImg.naturalHeight),
-    img(topBarImg, topBarX, 0),
-  )
+    if (needPaint) {
+      this.imageDataU32.set(this.session.abgr32)
+      this.surfaceCtx.putImageData(this.imageData, 0, 0)
+      this.paintedGen = this.generation
+      this.paintedElapsedUs = clampedUs
+      this.paintedExitMs = clampedExit
+    }
 
-  // 左上：rhodes 文字（非空替代默认图，rot90 Bebas Bold 72）
-  if (config.topLeftRhodes.length > 0) {
-    nodes.push(new Konva.Text({
-      text: config.topLeftRhodes,
-      x: L.RHODES_TEXT_X + L.RHODES_FONT_SIZE,
-      y: L.RHODES_TEXT_Y,
-      rotation: 90,
-      fontSize: L.RHODES_FONT_SIZE,
-      fontFamily: FONT_DISPLAY,
-      fontStyle: 'bold',
-      fill: 'white',
-      listening: false,
-    }))
-  } else {
-    nodes.push(img(rhodesImg, 0, 0))
-  }
-
-  // 右上 bar 内嵌文字覆盖
-  if (config.topRightBarText.length > 0) {
-    nodes.push(new Konva.Rect({
-      x: topBarX + L.TOP_RIGHT_BAR_TEXT_X,
-      y: L.TOP_RIGHT_BAR_TEXT_Y,
-      width: L.TOP_RIGHT_BAR_FONT_SIZE,
-      height: L.TOP_RIGHT_BAR_TEXT_BOTTOM - L.TOP_RIGHT_BAR_TEXT_Y,
-      fill: 'black',
-      listening: false,
-    }))
-    const space = config.topRightBarText.indexOf(' ')
-    const parts = space > 0
-      ? [
-          { str: config.topRightBarText.slice(0, space), bold: true },
-          { str: config.topRightBarText.slice(space + 1), bold: false },
-        ]
-      : [{ str: config.topRightBarText, bold: true }]
-    let offset = 2
-    for (const part of parts) {
-      const node = new Konva.Text({
-        text: part.str,
-        x: topBarX + L.TOP_RIGHT_BAR_TEXT_X + L.TOP_RIGHT_BAR_FONT_SIZE,
-        y: L.TOP_RIGHT_BAR_TEXT_Y + offset,
-        rotation: 90,
-        fontSize: L.TOP_RIGHT_BAR_FONT_SIZE,
-        fontFamily: FONT_DISPLAY,
-        fontStyle: part.bold ? 'bold' : 'normal',
-        fill: 'white',
-        listening: false,
-      })
-      offset += node.getTextWidth() + 6
-      nodes.push(node)
+    const targetY = offsetY / 2
+    const changedPose = !this.konvaImage.visible() || this.konvaImage.y() !== targetY
+    this.konvaImage.visible(true)
+    this.konvaImage.y(targetY)
+    if (needPaint || changedPose) {
+      this.group.getLayer()?.batchDraw()
     }
   }
 
-  nodes.push(img(arrowImg, L.OVERLAY_W - arrowImg.naturalWidth, L.TOP_RIGHT_ARROW_Y))
-
-  // 分隔线
-  for (const y of [L.UPPER_LINE_Y, L.LOWER_LINE_Y]) {
-    nodes.push(new Konva.Rect({
-      x: L.BTM_INFO_X,
-      y,
-      width: L.LINE_WIDTH,
-      height: 1,
-      fill: 'white',
-      listening: false,
-    }))
+  /** 一步完成配置准备与指定时刻（默认 3s 入场完成态）的绘制 */
+  async update (
+    overlay: OverlayConfig,
+    visible: boolean,
+    materialName: string,
+    materialDescription = '',
+    elapsedUs: number = overlay.type === 'image' ? overlay.durationUs : OPINFO_PASS_DURATION_US,
+  ): Promise<void> {
+    this.wantVisible = visible
+    this.wantElapsedUs = elapsedUs
+    this.wantExitMs = -1
+    await this.setConfig(overlay, materialName, materialDescription)
   }
-
-  // ak_bar 横条 + 文本区
-  nodes.push(
-    img(akBarImg, L.BTM_INFO_X, L.AK_BAR_Y),
-    text(config.operatorName, L.BTM_INFO_X, L.OPNAME_Y, L.OPNAME_FONT_SIZE, FONT_DISPLAY),
-    text(config.operatorCode, L.BTM_INFO_X, L.OPCODE_Y, L.BODY_FONT_SIZE, FONT_BODY),
-    text(config.staffText, L.BTM_INFO_X, L.STAFF_TEXT_Y, L.BODY_FONT_SIZE, FONT_BODY),
-  )
-  for (const [i, line] of config.auxText.split('\n').slice(0, L.AUX_TEXT_MAX_LINES).entries()) {
-    nodes.push(text(line, L.BTM_INFO_X, L.AUX_TEXT_Y + i * L.AUX_TEXT_LINE_H, L.BODY_FONT_SIZE, FONT_BODY))
-  }
-
-  // 职业图标
-  if (classImg) {
-    nodes.push(img(classImg, L.BTM_INFO_X, L.CLASS_ICON_Y, L.CLASS_ICON_SIDE, L.CLASS_ICON_SIDE))
-  }
-
-  // 条码占位（与安卓一致：黑底 + 条纹主体占左 70% + rot90 文字）
-  nodes.push(new Konva.Rect({
-    x: L.BARCODE_X,
-    y: L.BARCODE_Y,
-    width: L.BARCODE_W,
-    height: L.BARCODE_H,
-    fill: 'black',
-    listening: false,
-  }))
-  const bodyW = L.BARCODE_W * 0.7
-  let barY = L.BARCODE_Y + 2
-  let seed = 0
-  for (const ch of config.barcodeText) {
-    seed = (seed * 31 + (ch.codePointAt(0) ?? 0)) >>> 0
-  }
-  while (barY < L.BARCODE_Y + L.BARCODE_H - 2) {
-    seed = (seed * 1_103_515_245 + 12_345) >>> 0
-    const h = 1 + (seed % 3)
-    if ((seed >> 8) % 2 === 0) {
-      nodes.push(new Konva.Rect({
-        x: L.BARCODE_X,
-        y: barY,
-        width: bodyW,
-        height: h,
-        fill: 'white',
-        listening: false,
-      }))
-    }
-    barY += h + 1
-  }
-  // 条码文字 + 右下主题色径向渐变（终态 radius 192，向左上渐变到透明）
-  nodes.push(
-    new Konva.Text({
-      text: config.barcodeText,
-      x: L.BARCODE_X + L.BARCODE_W - 2,
-      y: L.BARCODE_Y + 4,
-      rotation: 90,
-      fontSize: 12,
-      fontFamily: FONT_BODY,
-      fill: 'white',
-      listening: false,
-    }),
-    new Konva.Rect({
-      x: 0,
-      y: 0,
-      width: L.OVERLAY_W,
-      height: L.OVERLAY_H,
-      listening: false,
-      fillRadialGradientStartPoint: { x: L.OVERLAY_W, y: L.OVERLAY_H },
-      fillRadialGradientEndPoint: { x: L.OVERLAY_W, y: L.OVERLAY_H },
-      fillRadialGradientStartRadius: 0,
-      fillRadialGradientEndRadius: L.COLOR_FADE_RADIUS,
-      fillRadialGradientColorStops: [0, config.color, 1, 'rgba(0,0,0,0)'],
-    }),
-  )
-
-  // logo 右下
-  if (logoImg) {
-    nodes.push(img(
-      logoImg,
-      L.OVERLAY_W - logoImg.naturalWidth - L.LOGO_PADDING,
-      L.OVERLAY_H - logoImg.naturalHeight - L.LOGO_PADDING,
-    ))
-  }
-
-  return nodes
 }

@@ -5,16 +5,6 @@
       title="素材工作台"
     />
 
-    <v-alert
-      v-if="!crossOriginIsolated"
-      class="mb-4"
-      density="compact"
-      type="warning"
-      variant="tonal"
-    >
-      当前环境未启用跨源隔离（SharedArrayBuffer 不可用），导出将使用单线程编码，速度会明显变慢。
-    </v-alert>
-
     <div v-if="restoring" class="d-flex align-center ga-3 py-8 justify-center">
       <v-progress-circular indeterminate size="32" />
       <span class="text-body-2 text-medium-emphasis">正在恢复上次的工程…</span>
@@ -91,16 +81,7 @@
           />
 
           <div class="d-flex align-center ga-3 mt-2 flex-wrap">
-            <v-select
-              density="compact"
-              hide-details
-              :items="canvasOptions"
-              label="画布档位"
-              :model-value="canvasKey"
-              style="max-width: 160px"
-              variant="outlined"
-              @update:model-value="onCanvasChange"
-            />
+            <span class="text-body-2">720×1280 · H.265</span>
 
             <v-select
               density="compact"
@@ -128,14 +109,14 @@
               density="comfortable"
               icon="mdi-information-outline"
               size="small"
-              title="查看当前档位的 ffmpeg 指令与调校说明"
+              title="查看 x265 压制参数"
               variant="text"
               @click="encodeInfoDialog = true"
             />
           </div>
 
           <div class="text-caption text-medium-emphasis mt-1">
-            切换档位不换算既有关键帧坐标；压制预设影响 x264 tune（动画适合大色块低噪声画面）
+            入场与循环视频均输出无音轨的 H.265 MP4。
           </div>
         </v-card>
 
@@ -202,7 +183,7 @@
 
 <script setup lang="ts">
   import type { EncodePreset, ProjectFps } from '@/editor-core/model'
-  import { computed, onMounted, ref } from 'vue'
+  import { onMounted, ref } from 'vue'
   import EncodeInfoDialog from '@/components/editor/EncodeInfoDialog.vue'
   import ExportDialog from '@/components/editor/ExportDialog.vue'
   import OverlayPanel from '@/components/editor/OverlayPanel.vue'
@@ -213,18 +194,15 @@
   import { useEditorExport } from '@/composables/useEditorExport'
   import { useEditorProject } from '@/composables/useEditorProject'
   import { useNotifications } from '@/composables/useNotifications'
-  import { CANVAS_360, CANVAS_720 } from '@/editor-core/model'
   import { serializeProject } from '@/editor-core/serialize'
   import { buildStoredZip, sanitizeZipFilename, triggerBlobDownload } from '@/utils/zipMaterial'
   // overlay 预览字体（设备端为 BebasNeue / Source Sans）
   import '@fontsource/bebas-neue'
   import '@fontsource/source-sans-3'
 
-  const crossOriginIsolated = globalThis.crossOriginIsolated
   const {
     project,
     restoring,
-    setCanvasSize,
     restoreFromDb,
     resetProject,
     importProjectArchive,
@@ -299,17 +277,6 @@
     } finally {
       exportingProject.value = false
     }
-  }
-
-  const canvasOptions = [
-    { title: '360x640', value: '360' },
-    { title: '720x1280', value: '720' },
-  ]
-
-  const canvasKey = computed(() => String(project.value.canvas.width))
-
-  function onCanvasChange (key: string) {
-    setCanvasSize(key === '720' ? CANVAS_720 : CANVAS_360)
   }
 
   const fpsOptions: { title: string, value: ProjectFps }[] = [

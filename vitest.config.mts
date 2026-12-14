@@ -15,6 +15,7 @@ export default defineConfig({
     include: [
       'src/editor-core/**/*.test.ts',
       'src/config/**/*.test.ts',
+      'src/utils/sharedMaterials.test.ts',
       'src/flash/**/*.test.ts',
       'src/device/**/*.test.ts',
       'src/composables/useDevice.test.ts',

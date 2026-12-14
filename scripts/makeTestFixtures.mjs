@@ -13,7 +13,6 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const outDir = join(root, 'src', 'editor-core', '__fixtures__')
 const force = process.argv.includes('--force')
 
-/** 360x640 60fps 是导出链路的 360 档规格，good/rotated/frag 都按它生成 */
 const exportSpec = ['-f', 'lavfi', '-i', 'testsrc2=size=360x640:rate=60']
 const h264 = ['-c:v', 'libx264', '-profile:v', 'high', '-level', '3.1', '-pix_fmt', 'yuv420p', '-crf', '20', '-an']
 /** 探测器只读文件头，64x64 两帧足够，省体积 */
@@ -21,8 +20,14 @@ const tinySpec = ['-f', 'lavfi', '-i', 'testsrc2=size=64x64:rate=30', '-frames:v
 
 const fixtures = [
   {
+    name: 'next.mp4',
+    note: 'Next 导出规格',
+    args: ['-f', 'lavfi', '-i', 'testsrc2=size=720x1280:rate=60', '-frames:v', '30',
+      '-c:v', 'libx265', '-tag:v', 'hvc1', '-pix_fmt', 'yuv420p', '-tune', 'zerolatency', '-an'],
+  },
+  {
     name: 'good.mp4',
-    note: '合规导出产物：avc1 / 无旋转 / 有 stss / faststart',
+    note: 'AVC 导入样本',
     args: [...exportSpec, '-frames:v', '30', ...h264, '-movflags', '+faststart'],
   },
   {

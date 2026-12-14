@@ -14,11 +14,7 @@
         />
 
         <div class="text-caption text-medium-emphasis mt-2">
-          {{ isolationHint }}
-        </div>
-
-        <div v-if="ffmpegLog.length > 0" ref="logBox" class="ffmpeg-log mt-2">
-          <div v-for="(line, i) in ffmpegLog" :key="i">{{ line }}</div>
+          {{ encodingHint }}
         </div>
       </template>
 
@@ -52,15 +48,11 @@
 
       <template v-else-if="exportError">
         <v-alert density="compact" type="error" variant="tonal">{{ exportError }}</v-alert>
-
-        <div v-if="ffmpegLog.length > 0" class="ffmpeg-log mt-2">
-          <div v-for="(line, i) in ffmpegLog" :key="i">{{ line }}</div>
-        </div>
       </template>
 
       <template v-else>
         <div class="text-body-2">
-          压制档位：{{ profileLabel }}（H.264 High / {{ project.fps }}fps CFR / closed GOP / 无音轨）
+          {{ profileLabel }} · 720×1280 H.265 Main · {{ project.fps }} fps · 无音轨
         </div>
 
         <div
@@ -71,7 +63,7 @@
           {{ seg.label }}：{{ seg.frames }} 帧（{{ seg.seconds.toFixed(1) }}s @ {{ project.canvas.width }}x{{ project.canvas.height }}，{{ seg.clipCount }} 片段）
         </div>
 
-        <div class="text-caption text-medium-emphasis mt-1">{{ isolationHint }}</div>
+        <div class="text-caption text-medium-emphasis mt-1">{{ encodingHint }}</div>
 
         <v-alert
           v-if="blockReason"
@@ -147,12 +139,12 @@
 
 <script setup lang="ts">
   import type { SegmentId } from '@/editor-core/model'
-  import { computed, nextTick, ref, watch } from 'vue'
+  import { computed } from 'vue'
   import { useEditorExport } from '@/composables/useEditorExport'
   import { useEditorProject } from '@/composables/useEditorProject'
   import { useMaterials } from '@/composables/useMaterials'
   import { useUsb } from '@/composables/useUsb'
-  import { profileLabelFor } from '@/editor-core/exporter'
+  import { encodeProfiles } from '@/config/encode-params'
   import { introScheduleOk, segmentView, totalFrames } from '@/editor-core/model'
   import { formatSummary } from '@/editor-core/mp4Verify'
 
@@ -169,22 +161,11 @@
     result,
     allOk,
     exportError,
-    ffmpegLog,
     startExport,
     downloadSegmentMp4,
     downloadZip,
     uploadToDevice,
   } = useEditorExport()
-
-  // 新日志到来时贴底滚动
-  const logBox = ref<HTMLDivElement>()
-  watch(() => ffmpegLog.value.length, async () => {
-    await nextTick()
-    const el = logBox.value
-    if (el) {
-      el.scrollTop = el.scrollHeight
-    }
-  })
 
   const SEGMENT_META: Record<SegmentId, { label: string, file: string }> = {
     loop: { label: '循环段 loop.mp4', file: 'loop.mp4' },
@@ -194,10 +175,7 @@
   const jobIds = computed<SegmentId[]>(() =>
     project.value.introEnabled ? ['loop', 'intro'] : ['loop'])
 
-  const profileLabel = computed(() => profileLabelFor({
-    canvas: project.value.canvas,
-    encodePreset: project.value.encodePreset,
-  }))
+  const profileLabel = computed(() => encodeProfiles[project.value.encodePreset].label)
 
   const pendingSegments = computed(() => jobIds.value.map(id => {
     const view = segmentView(project.value, id)
@@ -246,9 +224,7 @@
     return n > 0 ? `有 ${n} 条空轨道（不影响导出，可在剪辑器里清理）` : ''
   })
 
-  const isolationHint = globalThis.crossOriginIsolated
-    ? '多线程编码已启用。'
-    : '当前环境无跨源隔离，单线程编码会明显偏慢。'
+  const encodingHint = '在本机用 x265 编码，导出期间请保持页面打开。'
 
   function close () {
     emit('update:modelValue', false)
@@ -260,18 +236,4 @@
   font-family: monospace;
 }
 
-.ffmpeg-log {
-  max-height: 160px;
-  overflow-y: auto;
-  font-family: monospace;
-  font-size: 10px;
-  line-height: 1.45;
-  background: rgba(0, 0, 0, 0.35);
-  border: 1px solid rgba(127, 127, 127, 0.25);
-  border-radius: 6px;
-  padding: 6px 8px;
-  white-space: pre-wrap;
-  word-break: break-all;
-  user-select: text;
-}
 </style>

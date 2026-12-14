@@ -9,6 +9,7 @@ export interface ZipMaterialFile {
 }
 
 export interface ExtractedMaterial {
+  opinfo?: ReturnType<typeof parseEpConfig>['opinfo']
   uuid: string
   name: string
   files: ZipMaterialFile[]
@@ -53,9 +54,11 @@ export async function extractMaterialFromZip (blob: Blob): Promise<ExtractedMate
     if (entry.dir) {
       continue
     }
-    if (!raw.startsWith(prefix)) throw new Error('素材文件不在同一目录')
+    if (!raw.startsWith(prefix)) {
+      throw new Error('素材文件不在同一目录')
+    }
     const name = raw.slice(prefix.length)
-    if (entry.unsafeOriginalName !== raw || name.includes('\\') || name.split('/').some(v => !v || v==='.' || v==='..') || flattened.has(name)) {
+    if (entry.unsafeOriginalName !== raw || name.includes('\\') || name.split('/').some(v => !v || v === '.' || v === '..') || flattened.has(name)) {
       throw new Error('ZIP 包含无效路径或重名文件')
     }
     flattened.set(name, entry)
@@ -78,6 +81,7 @@ export async function extractMaterialFromZip (blob: Blob): Promise<ExtractedMate
   }
 
   return {
+    opinfo: parsed.opinfo,
     uuid: parsed.uuid,
     name: parsed.name,
     files,

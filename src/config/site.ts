@@ -12,7 +12,7 @@ export const siteLinks = {
   /** 固件清单基址（manifest.json 等） */
   flashBase: 'https://epflash.iccmc.cc/',
   /** 在线分享素材静态资源基址（manifest、previews 等） */
-  sharedMaterialsBase: 'https://epmanifest.iccmc.cc/operators/',
+  sharedMaterialsBase: 'https://epmanifest.iccmc.cc/operators/next/',
   /** 应用商店静态资源基址（manifest、previews、apps 等） */
   sharedAppsBase: '/app2share/',
   /** USB 诊断工具 UsbTreeView（exe） */
@@ -20,7 +20,7 @@ export const siteLinks = {
   /** Windows libusb 驱动安装包（zip，内含 drv_install.bat），本站 public/ 托管 */
   windowsDriver: '/epass_driver.zip',
   /** Android 管理器版本清单（含 apkUrl） */
-  androidManagerVersion: 'https://epflash.iccmc.cc/appversion.json',
+  androidManagerVersion: 'https://epmanifest.iccmc.cc/android/manifest.json',
   /** 素材编辑器（Windows 安装包） */
   materialEditorSetup: 'https://openlist.slstudio.top/%E7%99%BD%E9%93%B6%E7%9A%84%E9%80%9A%E8%A1%8C%E8%AF%81/ArknightsPassMaker_v2.2.0_Setup.exe',
   /**

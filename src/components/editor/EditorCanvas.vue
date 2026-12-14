@@ -39,6 +39,7 @@
     sampleClip,
   } from '@/editor-core/interpolate'
   import { clipEndUs } from '@/editor-core/model'
+  import { PASS_STEP_US } from '@/editor-core/overlay/passEngine'
   import { collectDipOverlays, crossfadeProgress } from '@/editor-core/transitions'
   import { ArknightsOverlayPreview } from './overlayPreview'
 
@@ -46,6 +47,7 @@
     project,
     activeSegment,
     activeSegmentId,
+    activeSegmentDurationUs,
     selectedClipId,
     setKeyframe,
     setStaticTransform,
@@ -287,12 +289,7 @@
     if (!asset) {
       return undefined
     }
-    let source: CanvasImageSource | undefined
-    if (asset.kind === 'video') {
-      source = getClipVideo(clip.id) ?? undefined
-    } else {
-      source = getAssetMedia(asset.id)?.image
-    }
+    const source = asset.kind === 'video' ? getClipVideo(clip.id) ?? undefined : getAssetMedia(asset.id)?.image
     if (!source) {
       return undefined
     }
@@ -443,8 +440,41 @@
     const white = overlays.find(o => o.color === '#FFFFFF')
     dipBlack?.opacity(black?.alpha ?? 0)
     dipWhite?.opacity(white?.alpha ?? 0)
+    if (!playing.value) {
+      syncOverlayFrame(tUs)
+    }
     transitionLayer?.batchDraw()
     contentLayer?.batchDraw()
+  }
+
+  let continuousLoopUs = 0
+  let lastPlayheadUs = 0
+
+  function quantizeOverlayElapsed (elapsedUs: number): number {
+    if (project.value.overlay.type === 'image') {
+      return Math.trunc(elapsedUs / 20_000) * 20_000
+    }
+    return Math.trunc(elapsedUs / PASS_STEP_US) * PASS_STEP_US
+  }
+
+  function syncOverlayFrame (virtualLoopUs: number) {
+    if (!overlayPreview) {
+      return
+    }
+    const ov = project.value.overlay
+    if (activeSegmentId.value !== 'loop' || ov.type === 'none' || virtualLoopUs < ov.appearTimeUs) {
+      overlayPreview.renderFrame(false, 0)
+      return
+    }
+    overlayPreview.renderFrame(true, quantizeOverlayElapsed(virtualLoopUs - ov.appearTimeUs))
+  }
+
+  function syncOverlayConfig () {
+    if (!overlayPreview) {
+      return
+    }
+    overlayPreview.setScale(project.value.canvas.width / 360)
+    void overlayPreview.setConfig(project.value.overlay, project.value.name, project.value.description)
   }
 
   function onKeyDown (event: KeyboardEvent) {
@@ -502,6 +532,8 @@
 
     layoutStage()
     syncNodes()
+    syncOverlayConfig()
+    syncOverlayFrame(playheadUs.value)
 
     resizeObserver = new ResizeObserver(() => layoutStage())
     resizeObserver.observe(containerRef.value!)
@@ -519,7 +551,7 @@
     overlayPreview?.destroy()
     stage?.destroy()
     nodeByClip.clear()
-    for (const id of [...videoHandlers.keys()]) {
+    for (const id of videoHandlers.keys()) {
       removeVideoHandler(id)
     }
   })
@@ -541,29 +573,46 @@
   watchEffect(() => applyPlayhead())
 
   // overlay 是设备运行时叠加在 loop 上的图层，intro 段编辑时不显示
-  const overlayVisible = computed(() => {
-    const ov = project.value.overlay
-    return activeSegmentId.value === 'loop'
-      && ov.type !== 'none'
-      && playheadUs.value >= ov.appearTimeUs
-  })
   watch(
-    () => [JSON.stringify(project.value.overlay), overlayVisible.value] as const,
+    () => [project.value.name, project.value.description, JSON.stringify(project.value.overlay), project.value.canvas.width] as const,
     () => {
-      overlayPreview?.setScale(project.value.canvas.width / 360)
-      void overlayPreview?.update(project.value.overlay, overlayVisible.value)
+      syncOverlayConfig()
+      if (!playing.value) {
+        syncOverlayFrame(playheadUs.value)
+      }
     },
-    { immediate: false },
   )
 
-  // 播放中视频帧持续刷新
+  watch(activeSegmentId, () => {
+    continuousLoopUs = playheadUs.value
+    lastPlayheadUs = playheadUs.value
+    syncOverlayFrame(playheadUs.value)
+  })
+
+  // 播放中视频帧持续刷新，并按设备循环播放语义连续推进通行证入场与待机动画
   watch(playing, isPlaying => {
     if (isPlaying) {
-      anim = new Konva.Animation(() => {}, contentLayer)
+      continuousLoopUs = playheadUs.value
+      lastPlayheadUs = playheadUs.value
+      syncOverlayFrame(continuousLoopUs)
+      anim = new Konva.Animation(() => {
+        const cur = playheadUs.value
+        const segDur = activeSegmentDurationUs.value
+        if (cur >= lastPlayheadUs) {
+          continuousLoopUs += cur - lastPlayheadUs
+        } else if (segDur > 0 && lastPlayheadUs >= segDur - 250_000) {
+          continuousLoopUs += Math.max(segDur - lastPlayheadUs, 0) + cur
+        } else {
+          continuousLoopUs = cur
+        }
+        lastPlayheadUs = cur
+        syncOverlayFrame(continuousLoopUs)
+      }, contentLayer)
       anim.start()
     } else {
       anim?.stop()
       anim = undefined
+      syncOverlayFrame(playheadUs.value)
       contentLayer?.batchDraw()
     }
   })

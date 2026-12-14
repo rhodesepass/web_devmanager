@@ -1,8 +1,8 @@
 import { readFileSync } from 'node:fs'
-import { homedir } from 'node:os'
 import { resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
-export const images = resolve(process.env.EPASS_IMAGES || resolve(homedir(), 'epass/eprv/buildroot-next/output/images'))
+export const images = resolve(process.env.EPASS_IMAGES || fileURLToPath(new URL('../buildroot-next/output/images', import.meta.url)))
 export const bridge = resolve(images, 'uopbridge/bridge-srgncity.bin')
 export const maintenance = resolve(images, 'u-boot.itb')
 

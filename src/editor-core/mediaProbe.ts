@@ -441,7 +441,7 @@ function outputName (fileName: string): string {
 }
 
 /**
- * 转成编辑器能读、且与导出链路一致的 H.264 8bit：
+ * 转成浏览器可解码的 H.264 8bit 输入：
  * 只留首条视频轨（-map 0:v:0 -an），yuv420p high profile，faststart 便于 seek。
  * 分辨率不动，缩放交给导出时的 filter chain。
  */

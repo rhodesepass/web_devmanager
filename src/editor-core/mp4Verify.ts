@@ -1,8 +1,3 @@
-/**
- * 导出产物合规校验：纯 TS 解析 ISO-BMFF box，对照设备 demuxer/解码器硬约束
- * （drm_app_neo mp4_demux.c / h264_parser.c，见 3.0 规约）。
- */
-
 import type { BoxRange } from './isobmff'
 import {
   boxType,
@@ -10,13 +5,10 @@ import {
   findBox,
   findVideoTrak,
   readU32,
-  writeU32,
 } from './isobmff'
 
 /** 设备 VDEC_OUTPUT_BUF_SIZE：单 sample 硬上限 */
 export const MAX_SAMPLE_SIZE = 512 * 1024
-/** avcC（extradata）上限 */
-export const MAX_AVCC_SIZE = 64 * 1024
 
 export interface Mp4Summary {
   width: number
@@ -26,7 +18,7 @@ export interface Mp4Summary {
   durationSec: number
   sampleCount: number
   maxSampleSize: number
-  avcCSize: number
+  hvcCSize: number
 }
 
 export interface Mp4VerifyResult {
@@ -76,10 +68,12 @@ export function verifyMp4 (data: Uint8Array): Mp4VerifyResult {
     return { ok: false, errors: ['找不到 stbl'], warnings, summary: null }
   }
 
-  // stsd：sample entry 必须是 avc1/avc3 且恰好一个（分段参数一致性的旁证）
+  if (width !== 720 || height !== 1280 || findAllBoxes(data, moov.start, moov.end, 'trak').length !== 1) {
+    errors.push('只允许单轨 720×1280 视频')
+  }
   const stsd = findBox(data, stbl.start, stbl.end, ['stsd'])
   let codec = '?'
-  let avcCSize = 0
+  let hvcCSize = 0
   if (stsd) {
     const entryCount = readU32(data, stsd.start + 4)
     if (entryCount !== 1) {
@@ -87,20 +81,10 @@ export function verifyMp4 (data: Uint8Array): Mp4VerifyResult {
     }
     const entryStart = stsd.start + 8
     codec = boxType(data, entryStart + 4)
-    if (codec === 'avc1' || codec === 'avc3') {
-      // VisualSampleEntry 固定头 8+70=78 字节后是子 box
-      const entrySize = readU32(data, entryStart)
-      const avcC = findBox(data, entryStart + 8 + 78, entryStart + entrySize, ['avcC'])
-      if (avcC) {
-        avcCSize = avcC.end - avcC.start
-        if (avcCSize > MAX_AVCC_SIZE) {
-          errors.push(`avcC ${avcCSize} 字节，超过设备上限 64KB`)
-        }
-      } else {
-        errors.push('sample entry 里没有 avcC（必须带解码配置）')
-      }
+    if (codec === 'hvc1') {
+      hvcCSize = checkHevc(data, entryStart, stsd.end, errors)
     } else {
-      errors.push(`视频编码是 ${codec}，设备只支持 H.264 (avc1/avc3)`)
+      errors.push(`视频编码是 ${codec}，应为 H.265 (hvc1)`)
     }
   } else {
     errors.push('找不到 stsd')
@@ -133,14 +117,18 @@ export function verifyMp4 (data: Uint8Array): Mp4VerifyResult {
     errors.push('找不到 stsz')
   }
 
-  // stss：closed GOP 正常封装必有关键帧表
-  if (!findBox(data, stbl.start, stbl.end, ['stss'])) {
-    errors.push('找不到 stss 关键帧表（循环回绕依赖它识别 GOP 边界）')
+  // ISO-BMFF 允许全关键帧视频省略 stss。
+  const sync = findBox(data, stbl.start, stbl.end, ['stss'])
+  if (!sampleCount || (sync && (!readU32(data, sync.start + 4) || readU32(data, sync.start + 8) !== 1))) {
+    errors.push('视频必须从关键帧开始')
   }
 
   // mdhd + stts：CFR 帧率
   const { fps, durationSec } = checkTiming(data, videoTrak, stbl, sampleCount, warnings)
 
+  if (![30, 60].includes(fps) || warnings.length > 0) {
+    errors.push('视频需要 30 或 60 fps 恒定帧率')
+  }
   const summary: Mp4Summary = {
     width,
     height,
@@ -149,67 +137,24 @@ export function verifyMp4 (data: Uint8Array): Mp4VerifyResult {
     durationSec,
     sampleCount,
     maxSampleSize,
-    avcCSize,
+    hvcCSize,
   }
   return { ok: errors.length === 0, errors, warnings, summary }
 }
 
-/**
- * 把 concat 在段边界产生的近似等长 sample delta 归一为主流值（原地写回）。
- * ffmpeg concat demuxer 按毫秒取整段时长，会给每段最后一帧多出几个 timescale
- * 单位（如 256→261@15360）；差异在容差内时统一改写为主流 delta 并同步 mdhd
- * duration，使产物成为严格 CFR。差异超容差（真 VFR）不动，交给校验告警。
- */
-export function normalizeCfrStts (data: Uint8Array): boolean {
-  const moov = findBox(data, 0, data.length, ['moov'])
-  if (!moov) {
-    return false
+function checkHevc (data: Uint8Array, entryStart: number, stsdEnd: number, errors: string[]) {
+  const end = entryStart + readU32(data, entryStart)
+  const hvcc = findBox(data, entryStart + 86, Math.min(end, stsdEnd), ['hvcC'])
+  const size = hvcc ? hvcc.end - hvcc.start : 0
+  if (readU32(data, entryStart + 32) !== (720 << 16 | 1280)) {
+    errors.push('编码尺寸必须为 720×1280')
   }
-  const videoTrak = findVideoTrak(data, moov)
-  if (!videoTrak) {
-    return false
+  if (!hvcc || size < 23 || size > 65_536 || data[hvcc.start] !== 1
+    || (data[hvcc.start + 1] & 31) !== 1 || (data[hvcc.start + 16] & 3) !== 1
+    || (data[hvcc.start + 17] & 7) || (data[hvcc.start + 18] & 7)) {
+    errors.push('hvcC 必须为 HEVC Main 8 位 4:2:0')
   }
-  const stts = findBox(data, videoTrak.start, videoTrak.end, ['mdia', 'minf', 'stbl', 'stts'])
-  const mdhd = findBox(data, videoTrak.start, videoTrak.end, ['mdia', 'mdhd'])
-  if (!stts || !mdhd) {
-    return false
-  }
-  const entryCount = readU32(data, stts.start + 4)
-  if (entryCount < 2) {
-    return false
-  }
-  const entries: { count: number, delta: number }[] = []
-  for (let i = 0; i < entryCount; i++) {
-    entries.push({
-      count: readU32(data, stts.start + 8 + i * 8),
-      delta: readU32(data, stts.start + 12 + i * 8),
-    })
-  }
-  let dominant = entries[0]
-  for (const e of entries) {
-    if (e.count > dominant.count) {
-      dominant = e
-    }
-  }
-  const tolerance = Math.max(4, dominant.delta >> 4)
-  if (!entries.some(e => e.delta !== dominant.delta)
-    || entries.some(e => Math.abs(e.delta - dominant.delta) > tolerance)) {
-    return false
-  }
-  let totalSamples = 0
-  for (const [i, e] of entries.entries()) {
-    totalSamples += e.count
-    writeU32(data, stts.start + 12 + i * 8, dominant.delta)
-  }
-  const version = data[mdhd.start]
-  const duration = totalSamples * dominant.delta
-  if (version === 1) {
-    writeU32(data, mdhd.start + 24, Math.floor(duration / 4_294_967_296))
-    writeU32(data, mdhd.start + 28, duration >>> 0)
-  } else {
-    writeU32(data, mdhd.start + 16, duration)
-  }
-  return true
+  return size
 }
 
 function checkTiming (
@@ -251,5 +196,5 @@ function checkTiming (
 export function formatSummary (s: Mp4Summary): string {
   return `${s.width}x${s.height} ${s.codec} ${s.fps.toFixed(2)}fps `
     + `${s.durationSec.toFixed(2)}s ${s.sampleCount}帧 `
-    + `最大sample ${(s.maxSampleSize / 1024).toFixed(1)}KB avcC ${s.avcCSize}B`
+    + `最大sample ${(s.maxSampleSize / 1024).toFixed(1)}KB hvcC ${s.hvcCSize}B`
 }

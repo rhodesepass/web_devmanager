@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "cc.iccmc.epassnext.manager",
+      "sha256_cert_fingerprints": [
+        "9A:0F:A4:76:DF:D0:3E:E0:E9:11:F0:B8:65:5F:85:83:16:5A:2E:C4:1D:ED:5E:20:53:78:CE:9C:13:DC:17:90"
+      ]
+    }
+  }
+]

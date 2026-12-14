@@ -1,3 +1,5 @@
+import type { Opinfo } from '@/utils/opinfo'
+
 export type MaterialStorage = 'nand' | 'sd'
 
 export interface MaterialInfo {
@@ -42,8 +44,13 @@ export interface MaterialStorageConfig {
   desireStorage: string
 }
 
-/** asset2share manifest.json 单条素材 */
 export interface SharedMaterialAsset {
+  opinfo: Opinfo
+  overlay: unknown
+  poster: string | null
+  bytes: number
+  version: number
+  sha256: string
   uuid: string
   name: string
   desc: string

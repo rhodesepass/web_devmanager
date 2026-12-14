@@ -14,13 +14,11 @@
     "deploy": "bash scripts/deploy-next.sh",
     "test": "vitest run",
     "test:fixtures": "node scripts/makeTestFixtures.mjs",
-    "postinstall": "node scripts/syncFfmpegCore.mjs",
     "mcp": "ruler apply",
     "mcp:revert": "ruler revert"
   },
   "dependencies": {
-    "@ffmpeg/ffmpeg": "^0.12.15",
-    "@ffmpeg/util": "^0.12.2",
+    "@enaium/x265-kmp": "1.0.1-fixed.4.2.0",
     "@fontsource/bebas-neue": "^5.3.0",
     "@fontsource/roboto": "^5.2.10",
     "@fontsource/source-sans-3": "^5.3.0",
@@ -31,14 +29,13 @@
     "jszip": "^3.10.1",
     "konva": "^10.3.0",
     "marked": "15.0.12",
+    "mediabunny": "1.66.7",
     "qrcode-generator": "2.0.4",
     "vue": "^3.5.30",
     "vue-router": "^5.0.3",
     "vuetify": "^4.0.2"
   },
   "devDependencies": {
-    "@ffmpeg/core": "^0.12.10",
-    "@ffmpeg/core-mt": "^0.12.10",
     "@intellectronica/ruler": "^0.3.37",
     "@tsconfig/node22": "^22.0.5",
     "@types/node": "^24.12.0",

@@ -1,6 +1,7 @@
 import type { Project } from './model'
 import { EFFECTS } from './effects'
-import { CLIP_TRANSITION_TYPES, TRANSITION_TYPES } from './model'
+import { CANVAS_720, CLIP_TRANSITION_TYPES, TRANSITION_TYPES } from './model'
+import { validateProfile } from './profile'
 
 /**
  * 工程序列化。version 门控：只认 3。
@@ -177,7 +178,35 @@ export function deserializeProject (text: string): Project {
   ;(obj as { transitionIn?: unknown }).transitionIn ??= null
   ;(obj as { encodePreset?: unknown }).encodePreset ??= 'animation'
   ;(obj as { fps?: unknown }).fps ??= 60
-  return raw as Project
+  return prepareProject(raw as Project)
+}
+
+function prepareProject (project: Project): Project {
+  const overlay = project.overlay
+  if (overlay.type !== 'none' && overlay.type !== 'arknights' && overlay.type !== 'image') {
+    validateProfile(overlay)
+  }
+  if (project.canvas.width === 360) {
+    project.canvas = CANVAS_720
+    for (const segment of Object.values(project.segments)) {
+      for (const track of segment.tracks) {
+        for (const clip of track.clips) {
+          for (const effect of clip.effects) {
+            if (effect.type === 'blur' && typeof effect.params.px === 'number') {
+              effect.params.px *= 2
+            }
+          }
+          for (const key of clip.keyframes) {
+            key.x *= 2
+            key.y *= 2
+            key.scaleX *= 2
+            key.scaleY *= 2
+          }
+        }
+      }
+    }
+  }
+  return project
 }
 
 function validateOutputSettings (obj: Record<string, unknown>): void {

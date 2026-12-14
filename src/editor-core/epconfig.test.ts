@@ -27,11 +27,11 @@ describe('buildEpconfig', () => {
     p.name = '测试'
     const config = JSON.parse(buildEpconfig(p, { uuid: 'u-1', hasIcon: true }))
     expect(config).toEqual({
-      version: 2,
+      version: 3,
       uuid: 'u-1',
       name: '测试',
       description: '(无描述)',
-      screen: '360x640',
+      screen: '720x1280',
       icon: 'icon.png',
       loop: { file: 'loop.mp4' },
       transition_in: { type: 'fade', options: { duration: 300_000, background_color: '#000000' } },
@@ -115,9 +115,9 @@ describe('buildEpconfig', () => {
     expect(config.overlay.options.operator_class_icon).toBe('overlay_op_icon.png')
   })
 
-  it('严格 JSON 可解析且 version=2', () => {
+  it('严格 JSON 可解析且 version=3', () => {
     const text = buildEpconfig(createProject(), { uuid: 'x', hasIcon: false })
-    expect(JSON.parse(text).version).toBe(2)
+    expect(JSON.parse(text).version).toBe(3)
   })
 })
 

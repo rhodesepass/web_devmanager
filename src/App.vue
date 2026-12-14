@@ -55,6 +55,7 @@
 
     <v-main scrollable>
       <v-container class="workspace" :class="{ edge: !shell }" fluid>
+        <MobileAppNotice v-if="shell && !locked && !connected && !/^\/(?:app|pair)\/?$/.test(route.path)" />
         <router-view />
       </v-container>
     </v-main>
@@ -77,6 +78,7 @@
   import { useRoute, useRouter } from 'vue-router'
   import { useDisplay, useTheme } from 'vuetify'
   import silk from '@/assets/epass-next.png'
+  import MobileAppNotice from '@/components/MobileAppNotice.vue'
   import PlatformNoticeDialog from '@/components/PlatformNoticeDialog.vue'
   import TransferLockOverlay from '@/components/TransferLockOverlay.vue'
   import { supportsDeviceRoute, useDevice } from '@/composables/useDevice'

@@ -1,12 +1,11 @@
 import type { ExportProgress, ExportResult } from '@/editor-core/exporter'
-import type { FfmpegHandle } from '@/editor-core/ffmpegClient'
 import type { SegmentId, SegmentView } from '@/editor-core/model'
 import type { MaterialStorage } from '@/types/material'
 import { computed, ref, shallowRef, watch } from 'vue'
+import { fitOverlayMarks } from '@/components/editor/fitMarks'
 import { CLASS_ICON_URLS, LOGO_URLS } from '@/components/editor/overlayPreview'
-import { INTRO_FILE, LOOP_FILE } from '@/editor-core/epconfig'
+import { buildEpconfig, INTRO_FILE, LOOP_FILE } from '@/editor-core/epconfig'
 import { exportSegmentMp4 } from '@/editor-core/exporter'
-import { loadFfmpeg } from '@/editor-core/ffmpegClient'
 import { buildIconPng } from '@/editor-core/icon'
 import { introScheduleOk, segmentView, totalFrames } from '@/editor-core/model'
 import { buildMaterialFiles } from '@/editor-core/package'
@@ -27,7 +26,6 @@ export interface MaterialExportResult {
 
 interface SegmentJob {
   id: SegmentId
-  outName: string
   view: SegmentView
 }
 
@@ -35,15 +33,9 @@ const exporting = ref(false)
 const progress = ref<ExportProgress | null>(null)
 const result = shallowRef<MaterialExportResult | null>(null)
 const exportError = ref('')
-/** ffmpeg stderr 滚动缓冲（最近 300 行），导出中/失败时给 UI 展示 */
-const ffmpegLog = ref<string[]>([])
-const FFMPEG_LOG_MAX = 300
 const packaging = ref(false)
 // 一次导出对应一个 uuid：下载与上传共用，避免重复上传产生多个素材
 const exportUuid = ref('')
-
-// wasm 加载一次复用；出错后重置（exec 失败可能留下脏状态）
-let handle: FfmpegHandle | null = null
 
 export function useEditorExport () {
   const { project, projectRevision } = useEditorProject()
@@ -72,16 +64,17 @@ export function useEditorExport () {
   function buildJobs (): SegmentJob[] {
     const proj = project.value
     const jobs: SegmentJob[] = [
-      { id: 'loop', outName: LOOP_FILE, view: segmentView(proj, 'loop') },
+      { id: 'loop', view: segmentView(proj, 'loop') },
     ]
     if (proj.introEnabled) {
-      jobs.push({ id: 'intro', outName: INTRO_FILE, view: segmentView(proj, 'intro') })
+      jobs.push({ id: 'intro', view: segmentView(proj, 'intro') })
     }
     return jobs
   }
 
   function validateJobs (jobs: SegmentJob[]) {
     const proj = project.value
+    buildEpconfig(proj, { uuid: exportUuid.value, hasIcon: false })
     for (const job of jobs) {
       const label = job.id === 'loop' ? '循环段' : '入场段'
       const clipCount = job.view.tracks.reduce((sum, t) => sum + t.clips.length, 0)
@@ -116,33 +109,21 @@ export function useEditorExport () {
       const totalF = jobs.reduce((sum, j) => sum + totalFrames(j.view), 0)
       let doneF = 0
       const done: Partial<Record<SegmentId, ExportResult>> = {}
-      ffmpegLog.value = []
-      handle ??= await loadFfmpeg('/ffmpeg', message => {
-        const log = ffmpegLog.value
-        log.push(message)
-        if (log.length > FFMPEG_LOG_MAX) {
-          log.splice(0, log.length - FFMPEG_LOG_MAX)
-        }
-      })
       for (const job of jobs) {
         const jobFrames = totalFrames(job.view)
-        // 纯 loop 素材 ≤30s：放开 keyint 白捡码率（encode-params loop_asset_option）
-        const loopAsset = job.id === 'loop' && job.view.durationUs <= 30_000_000
-        done[job.id] = await exportSegmentMp4(job.view, provider, handle, job.outName, p => {
+        done[job.id] = await exportSegmentMp4(job.view, provider, p => {
           progress.value = {
             ...p,
             ratio: (doneF + p.ratio * jobFrames) / totalF,
             detail: `[${job.id}] ${p.detail}`,
           }
           transferLock.update(p.detail)
-        }, { loopAsset })
+        })
         doneF += jobFrames
       }
       result.value = { loop: done.loop!, intro: done.intro ?? null }
     } catch (error_) {
       exportError.value = error_ instanceof Error ? error_.message : String(error_)
-      handle?.ffmpeg.terminate()
-      handle = null
     } finally {
       transferLock.end()
       exporting.value = false
@@ -151,7 +132,7 @@ export function useEditorExport () {
 
   function downloadSegmentMp4 (id: SegmentId) {
     const r = id === 'loop' ? result.value?.loop : result.value?.intro
-    if (!r) {
+    if (!r?.verify.ok) {
       return
     }
     triggerBlobDownload(
@@ -183,12 +164,23 @@ export function useEditorExport () {
     return new Uint8Array(await blob.arrayBuffer())
   }
 
+  async function fullScreenPng (url: string) {
+    const png = await fetchBytes(url)
+    const header = new DataView(png.buffer, png.byteOffset, png.byteLength)
+    if (header.getUint32(16) === 360 && header.getUint32(20) === 640) {
+      return scalePresetPng(png, 2)
+    }
+    if (header.getUint32(16) !== 720 || header.getUint32(20) !== 1280) {
+      throw new Error('叠加图片尺寸无效，请重新裁剪')
+    }
+    return png
+  }
+
   async function buildZip (): Promise<{ blob: Blob, filename: string }> {
     if (!result.value || !allOk.value) {
       throw new Error('没有通过校验的导出产物')
     }
     const proj = project.value
-    const factor = proj.canvas.width >= 720 ? 2 : 1
     const iconPng = await (async () => {
       try {
         // icon 用 loop 首帧：与设备素材列表展示一致
@@ -199,21 +191,25 @@ export function useEditorExport () {
         return null
       }
     })()
-    const overlay = proj.overlay
-    // 自定义图（dataURL）优先于预设；fetch 对 data: URL 同样有效，PNG 全程保 alpha
-    const logoSrc = overlay.type === 'arknights'
-      ? (overlay.customLogo ?? (overlay.logoPreset ? LOGO_URLS[overlay.logoPreset] : null))
+    const overlay = await fitOverlayMarks(proj.overlay)
+    // 只有内置预设按 360 档制作，自定义图已经使用设备像素。
+    async function markPng (custom: string | null | undefined, preset: string | null) {
+      if (custom) {
+        return fetchBytes(custom)
+      }
+      return preset ? scalePresetPng(await fetchBytes(preset), 2) : null
+    }
+    const logoPng = overlay.type === 'arknights'
+      ? await markPng(overlay.customLogo, overlay.logoPreset ? LOGO_URLS[overlay.logoPreset] : null)
       : null
-    const classIconSrc = overlay.type === 'arknights'
-      ? (overlay.customClassIcon ?? (overlay.classIcon ? CLASS_ICON_URLS[overlay.classIcon] : null))
+    const classIconPng = overlay.type === 'arknights'
+      ? await markPng(overlay.customClassIcon, overlay.classIcon ? CLASS_ICON_URLS[overlay.classIcon] : null)
       : null
-    const logoPng = logoSrc ? await scalePresetPng(await fetchBytes(logoSrc), factor) : null
-    const classIconPng = classIconSrc ? await scalePresetPng(await fetchBytes(classIconSrc), factor) : null
     const overlayImagePng = overlay.type === 'image' && overlay.image
-      ? await scalePresetPng(await fetchBytes(overlay.image), factor)
+      ? await fullScreenPng(overlay.image)
       : null
     const files = buildMaterialFiles({
-      project: proj,
+      project: { ...proj, overlay },
       uuid: exportUuid.value,
       loopMp4: result.value.loop.mp4,
       introMp4: result.value.intro?.mp4 ?? null,
@@ -260,7 +256,6 @@ export function useEditorExport () {
     result,
     allOk,
     exportError,
-    ffmpegLog,
     startExport,
     downloadSegmentMp4,
     downloadZip,

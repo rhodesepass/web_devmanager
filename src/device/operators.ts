@@ -2,18 +2,28 @@ import type { DeviceClient } from './types'
 import type { MaterialStorage } from '@/types/material'
 import { MsgType } from '@/protocol'
 import { assertStorageCapacity } from '@/utils/deviceStorage'
+import { type Opinfo, parseOpinfo } from '@/utils/opinfo'
 import { buildStoredZip, type ExtractedMaterial } from '@/utils/zipMaterial'
 import { digest, manage, newId, poll, readJson, relative } from './next'
 
 export interface Operator {
-  storage: MaterialStorage, uuid: string, name: string, description: string, path: string, dirName: string, iconVersion: string
+  bytes?: number
+  config?: { overlay?: unknown }
+  opinfo?: Opinfo
+  storage: MaterialStorage
+  uuid: string
+  name: string
+  description: string
+  path: string
+  dirName: string
+  iconVersion: string
 }
 type Report = (label: string, n?: number, total?: number) => void
 const op = MsgType.OPERATOR_MANAGE
 export async function operators (c: DeviceClient) {
   const path = await c.exchange(MsgType.OPERATOR_CATALOG, '/')
   const data = await readJson<{ items: Operator[] }>(c, path)
-  return data.items
+  return data.items.map(item => ({ ...item, opinfo: parseOpinfo(item.config?.overlay, item.name) }))
 }
 export async function publish (c: DeviceClient, storage: MaterialStorage, items: ExtractedMaterial[], report: Report, done?: (uuid: string) => void) {
   const batch = newId()

@@ -7,6 +7,8 @@
  * 段时长不再是参数，由内容推导（segmentDurationUs）。
  */
 
+import type { ProfileOverlay } from './profile'
+
 export interface CanvasSize {
   width: 360 | 720
   height: 640 | 1280
@@ -139,11 +141,11 @@ export interface ArknightsOverlay {
   logoPreset: LogoPreset | null
   classIcon: OperatorClass | null
   /**
-   * 自定义 logo，PNG dataURL（保 alpha，UI 裁剪限 ≤120×60 的 360 基准尺寸）。
+   * 自定义 logo 原图，预览和导出时等比缩到 224×112 内。
    * 非空时优先于 logoPreset。设备端量化到 24 色调色板，扁平色块效果最好。
    */
   customLogo?: string | null
-  /** 自定义职业图标，PNG dataURL（50×50）；非空时优先于 classIcon。16 色配额 */
+  /** 自定义职业图标原图，预览和导出时适配 100×100，优先于 classIcon。 */
   customClassIcon?: string | null
   /** 非空时替代左上角罗德岛 logo */
   topLeftRhodes: string
@@ -162,11 +164,11 @@ export interface ImageOverlay {
   appearTimeUs: number
   /** us，必须 >0，进场滑入时长 */
   durationUs: number
-  /** PNG dataURL（保 alpha）；UI 裁剪锁 9:16 输出整屏 360×640；null = 不显示图片 */
+  /** PNG dataURL，保留透明通道。 */
   image: string | null
 }
 
-export type OverlayConfig = { type: 'none' } | ArknightsOverlay | ImageOverlay
+export type OverlayConfig = { type: 'none' } | ArknightsOverlay | ImageOverlay | ProfileOverlay
 
 export type SegmentId = 'loop' | 'intro'
 
@@ -181,7 +183,6 @@ export interface TransitionLoopConfig {
 }
 
 export type ProjectFps = 30 | 60
-/** 映射 encode-params.ts 的 profile：动画→hq_*、真实视频→hq_video_*、快速预览→fast_* */
 export type EncodePreset = 'animation' | 'realistic' | 'fast'
 
 export interface Project {
@@ -211,7 +212,7 @@ export const DEFAULT_IMAGE_CLIP_US = 3_000_000
 export const MIN_CLIP_US = 100_000
 export const TRANSITION_TYPES: TransitionType[] = ['fade', 'move', 'swipe']
 
-export function createProject (canvas: CanvasSize = CANVAS_360): Project {
+export function createProject (canvas: CanvasSize = CANVAS_720): Project {
   return {
     version: 3,
     canvas,

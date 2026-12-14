@@ -57,6 +57,14 @@
         </div>
       </template>
 
+      <div v-if="online && target" class="mt-2">
+        <OnlineIcons @pick="useOnline" />
+
+        <div class="text-caption text-medium-emphasis mt-1">
+          在线图标将自动等比放入 {{ target.width }}×{{ target.height }} 区域，保留完整图案
+        </div>
+      </div>
+
       <div class="d-flex mt-3">
         <v-spacer />
         <v-btn size="small" variant="text" @click="close">取消</v-btn>
@@ -75,18 +83,20 @@
 
 <script setup lang="ts">
   import Cropper from 'cropperjs'
-  import { nextTick, ref, watch } from 'vue'
+  import { computed, nextTick, ref, watch } from 'vue'
+  import OnlineIcons from './OnlineIcons.vue'
   import 'cropperjs/dist/cropper.css'
 
   const props = defineProps<{
     modelValue: boolean
     title: string
     hint?: string
+    online?: boolean
     /** 裁剪框比例；不传 = 自由比例 */
     aspectRatio?: number
-    /** 固定输出尺寸（如职业图标 50×50）；与 maxOutput 二选一 */
+    /** 固定输出尺寸，与 maxOutput 二选一 */
     fixedOutput?: { width: number, height: number }
-    /** 等比缩进该范围（小图不放大），如 logo ≤120×60 */
+    /** 等比缩进该范围（小图不放大） */
     maxOutput?: { width: number, height: number }
   }>()
 
@@ -99,6 +109,7 @@
   const fileInput = ref<HTMLInputElement>()
   const imageEl = ref<HTMLImageElement>()
   const imageSrc = ref<string | null>(null)
+  const target = computed(() => props.fixedOutput ?? props.maxOutput)
 
   let cropper: Cropper | null = null
 
@@ -139,12 +150,20 @@
       return
     }
     const reader = new FileReader()
-    reader.addEventListener('load', async () => {
-      imageSrc.value = reader.result as string
-      await nextTick()
-      initCropper()
-    })
+    reader.addEventListener('load', () => setImage(reader.result as string))
     reader.readAsDataURL(file)
+  }
+
+  async function setImage (url: string) {
+    destroyCropper()
+    imageSrc.value = url
+    await nextTick()
+    initCropper()
+  }
+
+  function useOnline (url: string, width: number, height: number) {
+    emit('confirm', url, width, height)
+    close()
   }
 
   function targetSize (w: number, h: number): { width: number, height: number } {

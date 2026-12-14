@@ -1,6 +1,8 @@
 import type { MaterialInfo } from '@/types/material'
+import { parseOpinfo } from './opinfo'
 
 export interface ParsedEpConfig {
+  opinfo: ReturnType<typeof parseOpinfo>
   uuid: string
   name: string
   description: string
@@ -8,12 +10,11 @@ export interface ParsedEpConfig {
   iconRelativePath: string | null
 }
 
-/** 与固件 PRTS_ASSET_VERSION_NUMBER 一致（a3.0-rc1+ 为 2），仅 version > 该值时拒绝 */
-const EPCONFIG_MAX_VERSION = 2
+const EPCONFIG_MAX_VERSION = 3
 
 export function parseEpConfig (json: string, folderName?: string): ParsedEpConfig {
   const obj = JSON.parse(json) as Record<string, unknown>
-  if (typeof obj.version !== 'number' || obj.version > EPCONFIG_MAX_VERSION) {
+  if (typeof obj.version !== 'number' || !Number.isInteger(obj.version) || obj.version < 0 || obj.version > EPCONFIG_MAX_VERSION) {
     throw new Error(`不支持的 epconfig 版本: ${obj.version}`)
   }
 
@@ -34,7 +35,7 @@ export function parseEpConfig (json: string, folderName?: string): ParsedEpConfi
   const iconRaw = typeof obj.icon === 'string' ? obj.icon.trim() : ''
   const iconRelativePath = iconRaw || null
 
-  return { uuid, name, description, screen, iconRelativePath }
+  return { uuid, name, description, screen, iconRelativePath, opinfo: parseOpinfo(obj.overlay, name) }
 }
 
 export function toMaterialInfo (

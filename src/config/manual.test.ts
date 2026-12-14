@@ -63,7 +63,11 @@ describe('设备手册', () => {
       const { overlay: { type, options }, loop, version } = JSON.parse(raw)
       uuids.add(uuid)
       types.push(type)
-      expect(version).toBe(2)
+      expect(version).toBe(3)
+      const pass = parseEpConfig(raw).opinfo
+      expect(pass.type).toBe(type)
+      expect(pass.options).toEqual(options)
+      expect(pass.appearUs).toBe(options.appear_time)
       expect(loop.file).toBeTruthy()
       expect(options.appear_time).toBeGreaterThan(0)
       expect(page.images[i]?.caption).toContain(name)

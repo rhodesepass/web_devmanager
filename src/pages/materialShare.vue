@@ -1,777 +1,307 @@
 <template>
-  <div
-    class="material-share"
-    :class="{ 'material-share--embed': isEmbed }"
-  >
-    <div class="material-share-top">
-      <PageHeader
-        v-if="!isEmbed"
-        subtitle="无需连接设备即可浏览与下载；连接后可传入通行证"
-        title="素材预览"
-      />
+  <PageHeader
+    v-if="!isEmbed"
+    subtitle="按作品、角色或编号查找素材。点封面查看通行证资料和循环预览。"
+    title="在线素材库"
+  />
 
-      <v-alert
-        class="mb-4"
-        density="compact"
-        type="info"
-        variant="tonal"
-      >
-        {{ manifestVersion === 'new'
-          ? '当前素材适用于 app 3.x 版本。'
-          : '正在浏览旧版素材（适用于 3.x 之前的 app 版本）。' }}
-        <template #append>
-          <v-btn
-            :disabled="busy"
-            size="small"
-            variant="text"
-            @click="switchVersion(manifestVersion === 'new' ? 'old' : 'new')"
-          >
-            {{ manifestVersion === 'new' ? '旧版素材' : '返回 3.x 素材' }}
-          </v-btn>
-        </template>
-      </v-alert>
+  <div ref="library" class="stack" :class="{ 'pa-4': isEmbed }">
+    <section class="panel controls">
+      <div class="actions search-tools">
+        <input
+          v-model="query"
+          aria-label="搜索素材"
+          class="field"
+          placeholder="搜索角色、学校、社团或编号"
+          type="search"
+        >
 
-      <div
-        class="d-flex flex-wrap align-center ga-3 mb-4"
-        :class="{ 'sticky-search': isEmbed }"
-      >
-      <v-text-field
-        v-model="searchQuery"
-        autocomplete="off"
-        class="search-field"
-        clearable
-        density="comfortable"
-        hide-details
-        placeholder="搜索素材名称或描述…"
-        prepend-inner-icon="mdi-magnify"
-        variant="outlined"
-      />
+        <select v-model="theme" aria-label="作品或叠加类型" class="field">
+          <option value="">全部作品与类型</option>
+          <option v-for="entry in themes" :key="entry" :value="entry">{{ entry }}</option>
+        </select>
 
-      <span class="text-caption text-medium-emphasis">
-        {{ filteredAssets.length }} / {{ allAssets.length }}
-      </span>
+        <select v-model="order" aria-label="素材排序" class="field">
+          <option value="default">默认排序</option>
+          <option value="small">从小到大</option>
+          <option value="large">从大到小</option>
+        </select>
 
-      <v-spacer v-if="!isEmbed" />
+        <v-btn
+          :disabled="busy"
+          :loading="loading"
+          prepend-icon="mdi-refresh"
+          variant="text"
+          @click="load"
+        >刷新</v-btn>
 
-      <v-btn
-        v-if="!isEmbed"
-        :disabled="busy"
-        prepend-icon="mdi-arrow-left"
-        :to="busy ? undefined : '/materials'"
-        variant="text"
-      >
-        设备素材
-      </v-btn>
-
-      <v-btn
-        :disabled="busy"
-        :loading="loading"
-        prepend-icon="mdi-refresh"
-        variant="tonal"
-        @click="loadManifest"
-      >
-        刷新
-      </v-btn>
-
-      <v-btn
-        v-if="!isEmbed"
-        :color="selectionMode ? 'primary' : undefined"
-        :disabled="busy"
-        :prepend-icon="selectionMode ? 'mdi-close' : 'mdi-checkbox-multiple-marked-outline'"
-        variant="tonal"
-        @click="toggleSelectionMode"
-      >
-        {{ selectionMode ? '退出选择' : '批量选择' }}
-      </v-btn>
+        <v-btn v-if="!isEmbed" prepend-icon="mdi-account-box-multiple-outline" to="/operators" variant="outlined">干员素材</v-btn>
       </div>
 
-      <v-chip-group
-        v-if="availableBadges.length > 0"
-        v-model="selectedBadges"
-        class="mb-2"
-        column
-        filter
-        multiple
-      >
-        <v-chip
-          v-for="badge in availableBadges"
-          :key="badge"
-          :color="badgeChipColor(badge)"
-          size="small"
-          :value="badge"
-          variant="outlined"
-        >
-          {{ badge }}
-        </v-chip>
-      </v-chip-group>
+      <div class="row filters">
+        <div class="actions">
+          <div aria-label="素材版本" class="editions" role="group">
+            <button
+              v-for="label in ['', '高清重制', 'AI动态', '原版']"
+              :key="label"
+              :aria-pressed="edition === label"
+              type="button"
+              @click="edition = label"
+            >{{ label || '全部' }}</button>
+          </div>
 
-      <div
-        v-if="!isEmbed && selectionMode"
-        class="d-flex flex-wrap align-center ga-2 mb-4"
-      >
-        <v-btn
-          :disabled="busy || filteredAssets.length === 0"
-          size="small"
-          variant="tonal"
-          @click="toggleSelectAll"
-        >
-          {{ allVisibleSelected ? '取消全选' : '全选当前' }}
-        </v-btn>
+          <label class="actions"><input v-model="intro" type="checkbox">有入场动画</label>
+        </div>
 
-        <span class="text-body-2 text-medium-emphasis">已选 {{ selectedCount }} 个</span>
+        <span class="sub">{{ filtered.length }} 套 · <span class="numeric">{{ formatBytes(total(filtered)) }}</span></span>
+      </div>
+    </section>
 
+    <v-alert v-if="error" type="error" variant="tonal">{{ error }}</v-alert>
+    <v-progress-linear v-if="loading" indeterminate />
+
+    <div v-if="!isEmbed && assets.length > 0" class="actions toolbar">
+      <v-btn :color="selecting ? undefined : 'primary'" :disabled="busy" :prepend-icon="selecting ? 'mdi-close' : 'mdi-checkbox-multiple-marked-outline'" @click="toggleMode">
+        {{ selecting ? '退出选择' : '批量选择' }}
+      </v-btn>
+
+      <template v-if="selecting">
+        <v-btn :disabled="busy || pageItems.length === 0" variant="outlined" @click="selectPage">{{ pageSelected ? '取消本页' : '全选本页' }}</v-btn>
+        <v-btn :disabled="busy || filtered.length === 0" variant="text" @click="selectFiltered">全选筛选结果</v-btn>
+        <span>已选 {{ selection.length }} 套 · <span class="numeric">{{ formatBytes(total(selection)) }}</span></span>
         <v-spacer />
-
-        <v-btn
-          :disabled="selectedCount === 0 || busy"
-          prepend-icon="mdi-download"
-          size="small"
-          variant="tonal"
-          @click="onBatchLocal"
-        >
-          下载到本地
-        </v-btn>
-
-        <v-btn
-          color="primary"
-          :disabled="selectedCount === 0 || busy"
-          prepend-icon="mdi-usb"
-          size="small"
-          variant="flat"
-          @click="onBatchToPass"
-        >
-          {{ connected ? '传入通行证' : '连接后传入' }}
-        </v-btn>
-      </div>
-
-      <v-alert
-      v-if="loadError"
-      class="mb-4"
-      type="error"
-      variant="tonal"
-    >
-      {{ loadError }}
-      <template #append>
-        <v-btn size="small" variant="text" @click="loadManifest">重试</v-btn>
+        <v-btn color="primary" :disabled="busy || selection.length === 0" @click="choose(selection)">下载或传入</v-btn>
       </template>
-    </v-alert>
 
-    <v-alert
-      v-if="!isEmbed && !connected && showConnectHint"
-      class="mb-4"
-      type="info"
-      variant="tonal"
-    >
-      连接通行证后可使用「传入通行证」将素材直接上传到设备。
-    </v-alert>
+      <template v-else>
+        <span class="sub">每套标注 ZIP 下载大小</span>
+        <v-spacer />
+        <span class="numeric sub">{{ filtered.length > 0 ? first + 1 : 0 }} – {{ first + pageItems.length }} / {{ filtered.length }}</span>
+      </template>
+    </div>
 
-    <v-card
-      v-if="downloading && downloadProgress"
-      class="mb-4 pa-4"
-      variant="tonal"
-    >
-      <div class="text-body-2 mb-2">
-        <span v-if="batchProgress" class="text-medium-emphasis">
-          [{{ batchProgress.current }}/{{ batchProgress.total }}]
-        </span>
-        正在下载：{{ downloadProgress.name }}
-      </div>
-      <v-progress-linear
-        color="primary"
-        height="8"
-        :indeterminate="downloadProgress.total == null"
-        :model-value="downloadPercent"
-        rounded
+    <div v-if="pageItems.length > 0" class="library-grid">
+      <SharedMaterialCard
+        v-for="item in pageItems"
+        :key="item.uuid"
+        :asset="item"
+        :disabled="busy"
+        :downloading="current === item.uuid"
+        :selectable="selecting"
+        :selected="selected.has(item.uuid)"
+        @download="choose([item])"
+        @toggle="toggle(item)"
       />
-      <div
-        v-if="downloadProgress.total != null"
-        class="text-caption text-medium-emphasis mt-1"
-      >
-        {{ formatBytes(downloadProgress.loaded) }} / {{ formatBytes(downloadProgress.total) }}
-      </div>
-    </v-card>
-
-    <v-card
-      v-if="!isEmbed && transferring && transferProgress"
-      class="mb-4 pa-4"
-      variant="tonal"
-    >
-      <div class="text-body-2 mb-2">
-        上传：{{ transferProgress.fileName }}
-      </div>
-      <v-progress-linear
-        color="primary"
-        height="8"
-        :model-value="transferPercent"
-        rounded
-      />
-      <div class="text-caption text-medium-emphasis mt-1">
-        {{ formatBytes(transferProgress.bytes) }} / {{ formatBytes(transferProgress.total) }}
-      </div>
-    </v-card>
     </div>
 
-    <div v-if="isEmbed" class="material-share-grid">
-      <div v-if="loading && allAssets.length === 0" class="d-flex justify-center py-12">
-        <v-progress-circular color="primary" indeterminate />
-      </div>
-
-      <v-row v-else-if="filteredAssets.length > 0">
-        <v-col
-          v-for="asset in filteredAssets"
-          :key="asset.uuid + ':' + asset.zip"
-          cols="6"
-          lg="2"
-          md="3"
-          sm="4"
-        >
-          <SharedMaterialCard
-            :asset="asset"
-            :disabled="busy"
-            :downloading="downloadingAssetUuid === asset.uuid"
-            @download="onDownloadClick"
-          />
-        </v-col>
-      </v-row>
-
-      <v-alert
-        v-else-if="!loading"
-        type="info"
-        variant="tonal"
-      >
-        {{ hasActiveFilter ? '没有匹配的素材' : '素材清单为空' }}
-      </v-alert>
+    <div v-else-if="!loading && !error" class="panel row">
+      没有匹配的素材
+      <v-btn variant="outlined" @click="resetFilters">清除筛选</v-btn>
     </div>
 
-    <div v-else class="material-share-body">
-      <div v-if="loading && allAssets.length === 0" class="d-flex justify-center py-12">
-        <v-progress-circular color="primary" indeterminate />
-      </div>
+    <v-pagination
+      v-if="pages > 1"
+      :length="pages"
+      :model-value="page"
+      :total-visible="6"
+      @update:model-value="turn"
+    />
 
-      <v-virtual-scroll
-        v-else-if="assetRows.length > 0"
-        class="material-grid-scroll"
-        height="100%"
-        :item-height="ROW_HEIGHT"
-        item-key="key"
-        :items="assetRows"
-      >
-        <template #default="{ item: row }">
-          <v-row class="material-grid-row" dense>
-            <v-col
-              v-for="asset in row.assets"
-              :key="asset.uuid + ':' + asset.zip"
-              cols="6"
-              lg="2"
-              md="3"
-              sm="4"
-            >
-              <SharedMaterialCard
-                :asset="asset"
-                :disabled="busy"
-                :downloading="downloadingAssetUuid === asset.uuid"
-                :selectable="selectionMode"
-                :selected="selectedUuids.has(asset.uuid)"
-                @download="onDownloadClick"
-                @toggle="toggleAsset"
-              />
-            </v-col>
-          </v-row>
-        </template>
-      </v-virtual-scroll>
+    <v-dialog v-model="dialog" max-width="430">
+      <v-card title="下载素材">
+        <v-card-text class="stack">
+          <b>{{ pending.length === 1 ? pending[0]?.name : '已选 ' + pending.length + ' 套素材' }}</b>
+          <span class="numeric">ZIP · {{ formatBytes(total(pending)) }}</span>
+          <v-btn color="primary" prepend-icon="mdi-download" @click="download(false)">下载到本地</v-btn>
 
-      <v-alert
-        v-else-if="!loading"
-        type="info"
-        variant="tonal"
-      >
-        {{ hasActiveFilter ? '没有匹配的素材' : '素材清单为空' }}
-      </v-alert>
-    </div>
+          <template v-if="device">
+            <select v-model="storage" aria-label="素材目标盘" class="field">
+              <option value="nand">系统盘</option>
+              <option :disabled="devInfo?.sd_mounted !== '1'" value="sd">SD 卡</option>
+            </select>
 
-    <v-dialog v-if="!isEmbed" v-model="showTargetDialog" max-width="400">
-      <v-card title="选择下载方式">
-        <v-card-text>
-          <p class="text-body-2 text-medium-emphasis mb-0">
-            {{ pendingAsset?.name }}
-          </p>
+            <v-btn prepend-icon="mdi-usb" variant="outlined" @click="download(true)">传入通行证</v-btn>
+          </template>
+
+          <v-btn v-else-if="!isEmbed" to="/" variant="outlined">连接设备后传入</v-btn>
         </v-card-text>
-        <v-card-actions class="flex-column align-stretch pa-4 pt-0 ga-2">
-          <v-btn
-            block
-            prepend-icon="mdi-download"
-            variant="tonal"
-            @click="onChooseLocal"
-          >
-            下载到本地
-          </v-btn>
-          <v-btn
-            block
-            color="primary"
-            prepend-icon="mdi-usb"
-            variant="flat"
-            @click="onChoosePass"
-          >
-            {{ connected ? '传入通行证' : '连接设备后传入' }}
-          </v-btn>
-          <v-btn block variant="text" @click="showTargetDialog = false">
-            取消
-          </v-btn>
-        </v-card-actions>
-      </v-card>
-    </v-dialog>
 
-    <v-dialog v-if="!isEmbed" v-model="showStorageDialog" max-width="420">
-      <v-card title="传入通行证">
-        <v-card-text>
-          <p class="text-body-2 text-medium-emphasis mb-4">
-            {{ pendingBatch
-              ? `将下载并上传选中的 ${pendingBatch.length} 个素材到设备。`
-              : '将下载素材 zip 并解压上传到设备。' }}
-          </p>
-          <v-select
-            v-model="uploadStorage"
-            density="comfortable"
-            hide-details
-            item-title="label"
-            item-value="value"
-            :items="storageSelectItems"
-            label="目标存储"
-            variant="outlined"
-          />
-        </v-card-text>
-        <v-card-actions>
-          <v-spacer />
-          <v-btn variant="text" @click="showStorageDialog = false">取消</v-btn>
-          <v-btn
-            color="primary"
-            :loading="downloading || transferring"
-            @click="confirmUploadToPass"
-          >
-            开始上传
-          </v-btn>
-        </v-card-actions>
+        <v-card-actions><v-btn variant="text" @click="dialog = false">取消</v-btn></v-card-actions>
       </v-card>
     </v-dialog>
   </div>
 </template>
 
-<script lang="ts" setup>
-  import type { MaterialStorage, SharedMaterialAsset } from '@/types/material'
-  import { computed, onMounted, ref } from 'vue'
-  import { useRouter } from 'vue-router'
-  import { useDisplay } from 'vuetify'
+<script setup lang="ts">
+  import type { SharedMaterialAsset as Asset, MaterialStorage } from '@/types/material'
+  import { computed, nextTick, onMounted, ref, shallowRef, watch } from 'vue'
   import PageHeader from '@/components/PageHeader.vue'
-  import { useEmbedMode } from '@/composables/useEmbedMode'
   import SharedMaterialCard from '@/components/SharedMaterialCard.vue'
-  import { useMaterials } from '@/composables/useMaterials'
-  import { useNotifications } from '@/composables/useNotifications'
-  import { useTransferLock } from '@/composables/useTransferLock'
-  import { useUsb } from '@/composables/useUsb'
+  import { useEmbedMode } from '@/composables/useEmbedMode'
+  import { useNext } from '@/composables/useNext'
+  import { operators, publish } from '@/device/operators'
   import { formatBytes } from '@/utils/format'
-  import {
-    badgeChipColor,
-    collectSharedMaterialBadges,
-    downloadSharedMaterialZipFile,
-    fetchSharedMaterialManifest,
-    filterSharedMaterials,
-    navigateSharedMaterialDownload,
-    type SharedManifestVersion,
-    triggerSharedMaterialLocalDownload,
-  } from '@/utils/sharedMaterials'
+  import { downloadSharedMaterialZipFile, fetchSharedMaterialManifest, filterSharedMaterials } from '@/utils/sharedMaterials'
+  import { extractMaterialFromZip, triggerBlobDownload } from '@/utils/zipMaterial'
 
-  /** 与 SharedMaterialCard 布局对齐的固定行高（px） */
-  const ROW_HEIGHT = 460
-
-  interface MaterialAssetRow {
-    key: string
-    assets: SharedMaterialAsset[]
-  }
-
-  const router = useRouter()
-  const { smAndUp, mdAndUp, lgAndUp } = useDisplay()
   const { isEmbed } = useEmbedMode()
-  const { notify } = useNotifications()
-  const transferLock = useTransferLock()
-  const { connected } = useUsb()
-
-  const {
-    transferring,
-    transferProgress,
-    storageOptions,
-    uploadZip,
-    reloadAssets,
-  } = useMaterials()
-
-  const allAssets = ref<SharedMaterialAsset[]>([])
-  const searchQuery = ref('')
-  const manifestVersion = ref<SharedManifestVersion>('new')
-  const selectedBadges = ref<string[]>([])
+  const { device, devInfo, lock, notify } = useNext()
+  const library = ref<HTMLElement>()
+  const assets = shallowRef<Asset[]>([])
   const loading = ref(false)
-  const loadError = ref<string | null>(null)
-  const downloading = ref(false)
-  const downloadingAssetUuid = ref<string | null>(null)
-  const downloadProgress = ref<{
-    name: string
-    loaded: number
-    total: number | null
-  } | null>(null)
-
-  const showTargetDialog = ref(false)
-  const showStorageDialog = ref(false)
-  const pendingAsset = ref<SharedMaterialAsset | null>(null)
-  const uploadStorage = ref<MaterialStorage>('nand')
-  const showConnectHint = ref(true)
-
-  const selectionMode = ref(false)
-  const selectedUuids = ref<Set<string>>(new Set())
-  // pendingBatch 非空表示存储对话框确认后要批量处理，null 表示单个（pendingAsset）
-  const pendingBatch = ref<SharedMaterialAsset[] | null>(null)
-  const batchProgress = ref<{ current: number, total: number, name: string } | null>(null)
-
-  const filteredAssets = computed(() =>
-    filterSharedMaterials(allAssets.value, searchQuery.value, selectedBadges.value),
-  )
-
-  const availableBadges = computed(() => collectSharedMaterialBadges(allAssets.value))
-
-  const hasActiveFilter = computed(
-    () => searchQuery.value.trim().length > 0 || selectedBadges.value.length > 0,
-  )
-
-  const columnsPerRow = computed(() => {
-    if (lgAndUp.value) {
-      return 6
+  const error = ref('')
+  const current = ref('')
+  const busy = computed(() => loading.value || lock.active.value)
+  const query = ref('')
+  const theme = ref('')
+  const edition = ref('')
+  const intro = ref(false)
+  const order = ref('default')
+  const themes = computed(() => [...new Set(assets.value.map(a => a.opinfo.label))])
+  const filtered = computed(() => {
+    const badges = [edition.value, intro.value ? '有入场动画' : ''].filter(Boolean)
+    const result = filterSharedMaterials(assets.value, query.value, badges).filter(a => !theme.value || a.opinfo.label === theme.value)
+    if (order.value !== 'default') {
+      result.sort((a, b) => order.value === 'small' ? a.bytes - b.bytes : b.bytes - a.bytes)
     }
-    if (mdAndUp.value) {
-      return 4
-    }
-    if (smAndUp.value) {
-      return 3
-    }
-    return 2
+    return result
+  })
+  const pageSize = 30
+  const page = ref(1)
+  const pages = computed(() => Math.ceil(filtered.value.length / pageSize))
+  const first = computed(() => (page.value - 1) * pageSize)
+  const pageItems = computed(() => filtered.value.slice(first.value, first.value + pageSize))
+  watch(filtered, () => {
+    page.value = 1
   })
 
-  const assetRows = computed((): MaterialAssetRow[] => {
-    const assets = filteredAssets.value
-    const cols = columnsPerRow.value
-    const rows: MaterialAssetRow[] = []
-    for (let i = 0; i < assets.length; i += cols) {
-      const chunk = assets.slice(i, i + cols)
-      rows.push({
-        key: chunk.map(a => a.uuid).join('|'),
-        assets: chunk,
-      })
-    }
-    return rows
-  })
+  async function turn (value: number) {
+    page.value = value
+    await nextTick()
+    library.value?.scrollIntoView({ block: 'start' })
+  }
 
-  const busy = computed(
-    () => loading.value || downloading.value || transferring.value,
-  )
+  function resetFilters () {
+    query.value = theme.value = edition.value = ''
+    intro.value = false
+  }
 
-  const downloadPercent = computed(() => {
-    const p = downloadProgress.value
-    if (!p || p.total == null || p.total <= 0) {
-      return 0
-    }
-    return Math.min(100, Math.round((p.loaded / p.total) * 100))
-  })
+  const selecting = ref(false)
+  const selected = ref(new Set<string>())
+  const selection = computed(() => assets.value.filter(a => selected.value.has(a.uuid)))
+  const pageSelected = computed(() => pageItems.value.every(a => selected.value.has(a.uuid)))
+  const total = (list: Asset[]) => list.reduce((sum, item) => sum + item.bytes, 0)
+  const dialog = ref(false)
+  const pending = shallowRef<Asset[]>([])
+  const storage = ref<MaterialStorage>('nand')
 
-  const transferPercent = computed(() => {
-    const p = transferProgress.value
-    if (!p || p.total <= 0) {
-      return 0
-    }
-    return Math.min(100, Math.round((p.bytes / p.total) * 100))
-  })
+  function toggleMode () {
+    selecting.value = !selecting.value
+    selected.value.clear()
+  }
 
-  const storageSelectItems = computed(() =>
-    storageOptions.value.map(o => ({
-      label: o.displayLabel,
-      value: o.storage,
-    })),
-  )
+  function toggle (item: Asset) {
+    if (!selected.value.delete(item.uuid)) selected.value.add(item.uuid)
+  }
 
-  const selectedCount = computed(() => selectedUuids.value.size)
-
-  const allVisibleSelected = computed(() =>
-    filteredAssets.value.length > 0
-    && filteredAssets.value.every(a => selectedUuids.value.has(a.uuid)),
-  )
-
-  function toggleSelectionMode () {
-    selectionMode.value = !selectionMode.value
-    if (!selectionMode.value) {
-      selectedUuids.value = new Set()
+  function selectPage () {
+    const remove = pageSelected.value
+    for (const item of pageItems.value) {
+      if (remove) selected.value.delete(item.uuid)
+      else selected.value.add(item.uuid)
     }
   }
 
-  function toggleAsset (asset: SharedMaterialAsset) {
-    const next = new Set(selectedUuids.value)
-    if (next.has(asset.uuid)) {
-      next.delete(asset.uuid)
-    } else {
-      next.add(asset.uuid)
-    }
-    selectedUuids.value = next
+  function selectFiltered () {
+    selected.value = new Set(filtered.value.map(a => a.uuid))
   }
 
-  function toggleSelectAll () {
-    if (allVisibleSelected.value) {
-      selectedUuids.value = new Set()
-    } else {
-      selectedUuids.value = new Set(filteredAssets.value.map(a => a.uuid))
-    }
+  function choose (items: Asset[]) {
+    pending.value = items
+    storage.value = 'nand'
+    dialog.value = true
   }
 
-  function selectedAssets (): SharedMaterialAsset[] {
-    return filteredAssets.value.filter(a => selectedUuids.value.has(a.uuid))
-  }
-
-  function onBatchLocal () {
-    const assets = selectedAssets()
-    if (assets.length === 0) {
-      return
-    }
-    void runBatchLocalDownload(assets)
-  }
-
-  function onBatchToPass () {
-    if (!connected.value) {
-      notify('请先连接通行证设备', 'warning')
-      void router.push('/')
-      return
-    }
-    const assets = selectedAssets()
-    if (assets.length === 0) {
-      return
-    }
-    pendingBatch.value = assets
-    pendingAsset.value = null
-    uploadStorage.value = 'nand'
-    showStorageDialog.value = true
-  }
-
-  async function runBatchLocalDownload (assets: SharedMaterialAsset[]) {
-    let ok = 0
-    for (const [i, asset] of assets.entries()) {
-      batchProgress.value = { current: i + 1, total: assets.length, name: asset.name }
-      downloading.value = true
-      downloadingAssetUuid.value = asset.uuid
-      downloadProgress.value = { name: asset.name, loaded: 0, total: null }
-      transferLock.begin('批量下载素材', asset.name)
-      try {
-        await triggerSharedMaterialLocalDownload(asset, (loaded, total) => {
-          downloadProgress.value = { name: asset.name, loaded, total }
-          transferLock.update(asset.name, loaded, total ?? 0)
-        })
-        ok++
-      } catch (error: unknown) {
-        const msg = error instanceof Error ? error.message : String(error)
-        notify(`下载失败「${asset.name}」: ${msg}`, 'error')
-      } finally {
-        downloading.value = false
-        downloadingAssetUuid.value = null
-        downloadProgress.value = null
-        transferLock.end()
-      }
-    }
-    batchProgress.value = null
-    notify(`批量下载完成：成功 ${ok} / ${assets.length}`, ok === assets.length ? 'success' : 'warning')
-  }
-
-  function switchVersion (version: SharedManifestVersion) {
-    if (manifestVersion.value === version || busy.value) {
-      return
-    }
-    manifestVersion.value = version
-    selectedBadges.value = []
-    selectedUuids.value = new Set()
-    void loadManifest()
-  }
-
-  async function loadManifest () {
+  async function load () {
     loading.value = true
-    loadError.value = null
+    error.value = ''
     try {
-      allAssets.value = await fetchSharedMaterialManifest(manifestVersion.value)
-    } catch (error: unknown) {
-      const msg = error instanceof Error ? error.message : String(error)
-      loadError.value = msg
-      notify(`加载素材清单失败: ${msg}`, 'error')
+      assets.value = await fetchSharedMaterialManifest()
+      selected.value.clear()
+    } catch (error_) {
+      error.value = String(error_)
     } finally {
       loading.value = false
     }
   }
 
-  function onDownloadClick (asset: SharedMaterialAsset) {
-    if (isEmbed.value) {
-      try {
-        navigateSharedMaterialDownload(asset)
-      } catch (error: unknown) {
-        const msg = error instanceof Error ? error.message : String(error)
-        notify(`下载失败: ${msg}`, 'error')
-      }
-      return
-    }
-    pendingAsset.value = asset
-    showTargetDialog.value = true
-  }
-
-  function onChooseLocal () {
-    showTargetDialog.value = false
-    const asset = pendingAsset.value
-    if (!asset) {
-      return
-    }
-    void runLocalDownload(asset)
-  }
-
-  function onChoosePass () {
-    if (!connected.value) {
-      notify('请先连接通行证设备', 'warning')
-      showTargetDialog.value = false
-      void router.push('/')
-      return
-    }
-    showTargetDialog.value = false
-    uploadStorage.value = 'nand'
-    showStorageDialog.value = true
-  }
-
-  async function runLocalDownload (asset: SharedMaterialAsset) {
-    downloading.value = true
-    downloadingAssetUuid.value = asset.uuid
-    downloadProgress.value = { name: asset.name, loaded: 0, total: null }
-    transferLock.begin('下载素材', asset.name)
+  async function download (send: boolean) {
+    const client = device.value
+    if (busy.value || (send && !client)) return
+    dialog.value = false
+    error.value = ''
+    const items = pending.value
+    lock.begin(send ? '传入通行证' : '下载素材')
+    let done = 0
     try {
-      await triggerSharedMaterialLocalDownload(asset, (loaded, total) => {
-        downloadProgress.value = { name: asset.name, loaded, total }
-        transferLock.update(asset.name, loaded, total ?? 0)
-      })
-      notify(`已下载: ${asset.zip ?? asset.name}`, 'success')
-    } catch (error: unknown) {
-      const msg = error instanceof Error ? error.message : String(error)
-      notify(`下载失败: ${msg}`, 'error')
-    } finally {
-      downloading.value = false
-      downloadingAssetUuid.value = null
-      downloadProgress.value = null
-      transferLock.end()
-    }
-  }
-
-  async function confirmUploadToPass () {
-    if (!connected.value) {
-      return
-    }
-    const batch = pendingBatch.value
-    const assets = batch ?? (pendingAsset.value ? [pendingAsset.value] : [])
-    if (assets.length === 0) {
-      return
-    }
-    showStorageDialog.value = false
-
-    let ok = 0
-    for (const [i, asset] of assets.entries()) {
-      if (batch) {
-        batchProgress.value = { current: i + 1, total: assets.length, name: asset.name }
+      if (send && client) {
+        const installed = new Set((await operators(client)).filter(i => i.storage === storage.value).map(i => i.uuid))
+        const existing = items.filter(a => installed.has(a.uuid))
+        if (existing.length > 0 && !confirm('替换已有素材 ' + existing.map(a => a.name).join('、') + '？')) return
       }
-      try {
-        downloading.value = true
-        downloadingAssetUuid.value = asset.uuid
-        downloadProgress.value = { name: asset.name, loaded: 0, total: null }
-        transferLock.begin('下载素材', asset.name)
-
-        const file = await downloadSharedMaterialZipFile(asset, (loaded, total) => {
-          downloadProgress.value = { name: asset.name, loaded, total }
-          transferLock.update(asset.name, loaded, total ?? 0)
-        })
-
-        downloading.value = false
-        downloadingAssetUuid.value = null
-        downloadProgress.value = null
-        transferLock.end()
-
-        // 批量时跳过每次的素材重载，整批结束后统一重载一次
-        await uploadZip(file, uploadStorage.value, { skipReload: !!batch })
-        ok++
-      } catch (error: unknown) {
-        const msg = error instanceof Error ? error.message : String(error)
-        notify(`传入通行证失败「${asset.name}」: ${msg}`, 'error')
-      } finally {
-        downloading.value = false
-        downloadingAssetUuid.value = null
-        downloadProgress.value = null
-        transferLock.end()
-      }
-    }
-
-    if (batch) {
-      batchProgress.value = null
-      pendingBatch.value = null
-      if (ok > 0) {
-        try {
-          await reloadAssets()
-        } catch {
-          // reloadAssets 内部已提示
+      // 每次只保留一份解压包，批量下载可能超过浏览器可用内存。
+      for (const item of items) {
+        current.value = item.uuid
+        const title = `[${done + 1}/${items.length}] ${item.name}`
+        const file = await downloadSharedMaterialZipFile(item, (n, size) => lock.update(title, n, size ?? item.bytes))
+        if (send && client) {
+          const material = await extractMaterialFromZip(file)
+          if (material.uuid !== item.uuid) throw new Error('素材标识与清单不符')
+          if (device.value !== client) throw new Error('设备连接已改变')
+          await publish(client, storage.value, [material], (label, n, t) => lock.update(title + ' · ' + label, n, t))
+        } else {
+          triggerBlobDownload(file, file.name)
         }
+        selected.value.delete(item.uuid)
+        done++
       }
-      notify(`批量传入完成：成功 ${ok} / ${assets.length}`, ok === assets.length ? 'success' : 'warning')
+      notify(`已${send ? '传入' : '下载'} ${done} 套素材`, 'success')
+    } catch (error_) {
+      error.value = `已完成 ${done}/${items.length}，${items[done]?.name} · ${String(error_)}`
+      notify(error.value, 'error')
+    } finally {
+      current.value = ''
+      lock.end()
     }
   }
-
-  onMounted(() => {
-    void loadManifest()
-  })
+  onMounted(load)
 </script>
 
 <style scoped>
-.material-share:not(.material-share--embed) {
-  display: flex;
-  flex-direction: column;
-  height: calc(100vh - 48px);
+.controls { padding: 18px 20px 12px; }
+.controls select { appearance: auto; }
+.controls input[type=search] { min-width: min(100%, 220px); }
+.filters { border-top: 1px solid var(--line); margin-top: 14px; padding-bottom: 0; }
+.filters label, .editions { font-size: 14px; }
+.editions { display: flex; background: var(--wash); }
+.editions button { padding: 8px 14px; }
+.editions button[aria-pressed=true] {
+  background: rgba(var(--v-theme-primary), .15);
+  box-shadow: inset 0 -3px var(--signal);
+  font-weight: bold;
 }
-
-.material-share--embed {
-  min-height: 100vh;
-}
-
-.material-share-top {
-  flex-shrink: 0;
-}
-
-.material-share-body {
-  flex: 1 1 auto;
-  min-height: 0;
-  position: relative;
-}
-
-.material-grid-scroll {
-  height: 100%;
-}
-
-.material-grid-row {
-  margin-bottom: 0;
-}
-
-.sticky-search {
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  padding-top: 8px;
-  padding-bottom: 8px;
-  background: rgb(var(--v-theme-surface));
-}
-
-.search-field {
-  flex: 1;
-  min-width: 200px;
-  max-width: 400px;
-}
-
-.material-share--embed .search-field {
-  max-width: none;
+.library-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(174px, 1fr)); gap: 18px; }
+.toolbar { position: sticky; top: 0; background: rgb(var(--v-theme-background)); z-index: 2; padding-block: 6px; }
+@media (max-width: 700px) {
+  .controls { padding: 12px; }
+  .library-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .editions button { padding: 8px; }
+  .search-tools { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .search-tools input[type=search] { grid-column: 1 / -1; width: 100%; }
+  .controls select { width: 100%; min-width: 0; font-size: 14px; }
+  .toolbar .sub:not(.numeric) { display: none; }
+  .filters .actions { gap: 6px; }
+  .filters { flex-wrap: wrap; gap: 8px; }
+  .toolbar { position: static; }
 }
 </style>

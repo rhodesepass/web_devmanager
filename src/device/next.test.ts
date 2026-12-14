@@ -2,13 +2,14 @@ import type { DeviceClient } from './types'
 import { gunzipSync, zipSync } from 'fflate'
 import { describe, expect, it, vi } from 'vitest'
 import { MsgType } from '@/protocol'
+import { parseManagerVersion } from '@/utils/androidManager'
 import { extractMaterialFromZip } from '@/utils/zipMaterial'
 import { badges } from './badges'
 import { inspectPackage } from './eppk'
 import { mailbox, nextDfuInterface, parseSystem, serial, verify, writeDfu } from './firmware'
 import { logo } from './logo'
 import { from64, hex, poll, quote, relative, to64, utf8 } from './next'
-import { capturePair, pairLink, takePair } from './pair'
+import { appIntent, capturePair, pairLink, takePair } from './pair'
 import { configureNetwork, settings, settingsPacket } from './settings'
 import { badgeData, decodeCard, encodeCard, encounters, pixel, put, writeCard } from './street'
 
@@ -177,6 +178,16 @@ describe('手机二维码', () => {
     expect(pairLink(sta)?.mode).toBe('sta')
     expect(pairLink(sta.replace('sta', 'ap') + '&ssid=epass&psk=password')?.mode).toBe('ap')
   })
+  it('keeps tickets and network names out of Android fallback URLs', () => {
+    const hotspot = link.replace('ble', 'ap') + '&url=http%3A%2F%2F192.168.4.1&ssid=Next~1&psk=pass%23word'
+    for (const intent of [appIntent, pairLink(link)!.href, pairLink(hotspot)!.href]) {
+      const fallback = decodeURIComponent(intent.split('S.browser_fallback_url=')[1]!.split(';')[0]!)
+      expect(fallback).toMatch(/^https:\/\/epnext\.iccmc\.cc\/(?:app|pair)#install$/)
+      expect(intent).toContain('package=cc.iccmc.epassnext.manager;')
+    }
+    expect(pairLink(hotspot + '%FA')).toBeUndefined()
+    expect(pairLink(link + '&')).toBeUndefined()
+  })
   it('rejects malformed, external, or conflicting codes', () => {
     for (const invalid of [link + '&id=a', link + '#Intent', link + '&psk=12345678', link.replace('ble', 'sta') + '&url=https%3A%2F%2Fexample.com', link.replace(ticket, 'abc')]) {
       expect(pairLink(invalid)).toBeUndefined()
@@ -196,4 +207,16 @@ it('clears the pairing fragment before Vue Router snapshots the URL and consumes
   } finally {
     vi.unstubAllGlobals()
   }
+})
+
+it('checks the manager package and version before linking to an APK', () => {
+  const release = {
+    applicationId: 'cc.iccmc.epassnext.manager', versionCode: 2, versionName: '0.1.1',
+    apkUrl: 'https://epmanifest.iccmc.cc/android/ePass-Next-0.1.1.apk',
+    bytes: 2048, sha256: 'a'.repeat(64),
+  }
+  expect(parseManagerVersion(release).apkUrl).toBe(release.apkUrl)
+  expect(() => parseManagerVersion({ ...release, applicationId: 'cc.iccmc.epassmanager' })).toThrow()
+  expect(() => parseManagerVersion({ ...release, apkUrl: 'https://example.org/other.apk' })).toThrow()
+  expect(() => parseManagerVersion({ ...release, versionName: '0.1.2' })).toThrow()
 })

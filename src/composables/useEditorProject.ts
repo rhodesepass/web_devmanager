@@ -1,6 +1,5 @@
 import type {
   AssetMeta,
-  CanvasSize,
   Clip,
   ClipTrack,
   ClipTransition,
@@ -810,10 +809,6 @@ export function useEditorProject () {
       : null
   }
 
-  function setCanvasSize (canvas: CanvasSize) {
-    project.value.canvas = canvas
-  }
-
   return {
     project,
     restoring,
@@ -857,6 +852,5 @@ export function useEditorProject () {
     updateEffectParams,
     removeEffect,
     setTransitionIn,
-    setCanvasSize,
   }
 }

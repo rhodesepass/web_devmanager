@@ -1,6 +1,31 @@
 <template>
   <v-card class="pa-3 mt-4" variant="tonal">
-    <div class="text-body-2 mb-2">叠加预览（固件排版近似复刻）</div>
+    <div class="d-flex align-center justify-space-between mb-2 ga-2">
+      <div class="text-body-2">叠加预览 · 设备 720×1280 C8 渲染</div>
+
+      <div v-if="project.overlay.type !== 'none'" class="d-flex align-center ga-1">
+        <v-btn
+          density="compact"
+          :prepend-icon="animating ? 'mdi-stop' : 'mdi-play'"
+          size="small"
+          variant="tonal"
+          @click="toggleAnim"
+        >
+          {{ animating ? '静止终态' : '预览动画' }}
+        </v-btn>
+
+        <v-btn
+          v-if="animating"
+          density="compact"
+          icon="mdi-replay"
+          size="x-small"
+          title="从入场重播"
+          variant="text"
+          @click="restartAnim"
+        />
+      </div>
+    </div>
+
     <div ref="containerRef" class="preview-box" />
   </v-card>
 </template>
@@ -9,17 +34,27 @@
   import Konva from 'konva'
   import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
   import { useEditorProject } from '@/composables/useEditorProject'
+  import { OPINFO_PASS_DURATION_US, PASS_STEP_US } from '@/editor-core/overlay/passEngine'
   import { ArknightsOverlayPreview } from './overlayPreview'
 
   const { project } = useEditorProject()
   const containerRef = ref<HTMLDivElement>()
+  const animating = ref(false)
 
-  const STAGE_W = 200
+  const STAGE_W = 240
 
   let stage: Konva.Stage | undefined
   let bgLayer: Konva.Layer | undefined
   let overlayLayer: Konva.Layer | undefined
   let preview: ArknightsOverlayPreview | undefined
+  let rafId = 0
+  let animStartMs = 0
+
+  function restingElapsedUs (): number {
+    return project.value.overlay.type === 'image'
+      ? Math.max(project.value.overlay.durationUs, 1)
+      : OPINFO_PASS_DURATION_US
+  }
 
   function layout () {
     if (!stage || !bgLayer) {
@@ -34,12 +69,66 @@
     stage.batchDraw()
   }
 
-  function refresh () {
+  function stepAnim (nowMs: number) {
+    if (!animating.value || !preview) {
+      return
+    }
+    if (project.value.overlay.type === 'none') {
+      stopAnim()
+      return
+    }
+    if (!animStartMs) {
+      animStartMs = nowMs
+    }
+    const rawUs = Math.max(0, (nowMs - animStartMs) * 1000)
+    const stepUs = project.value.overlay.type === 'image' ? 20_000 : PASS_STEP_US
+    const quantizedUs = Math.trunc(rawUs / stepUs) * stepUs
+    preview.renderFrame(true, quantizedUs)
+    rafId = requestAnimationFrame(stepAnim)
+  }
+
+  function startAnim () {
+    if (project.value.overlay.type === 'none') {
+      return
+    }
+    cancelAnimationFrame(rafId)
+    animating.value = true
+    animStartMs = 0
+    preview?.renderFrame(true, 0)
+    rafId = requestAnimationFrame(stepAnim)
+  }
+
+  function stopAnim () {
+    animating.value = false
+    cancelAnimationFrame(rafId)
+    rafId = 0
+    preview?.renderFrame(project.value.overlay.type !== 'none', restingElapsedUs())
+  }
+
+  function toggleAnim () {
+    if (animating.value) {
+      stopAnim()
+    } else {
+      startAnim()
+    }
+  }
+
+  function restartAnim () {
+    startAnim()
+  }
+
+  function refreshConfig () {
     if (!preview) {
       return
     }
     preview.setScale(project.value.canvas.width / 360)
-    void preview.update(project.value.overlay, project.value.overlay.type !== 'none')
+    if (project.value.overlay.type === 'none' && animating.value) {
+      stopAnim()
+    }
+    if (!animating.value) {
+      preview.renderFrame(project.value.overlay.type !== 'none', restingElapsedUs())
+    }
+    void preview.setConfig(project.value.overlay, project.value.name, project.value.description)
   }
 
   onMounted(() => {
@@ -49,19 +138,20 @@
     stage.add(bgLayer, overlayLayer)
     preview = new ArknightsOverlayPreview(overlayLayer)
     layout()
-    refresh()
+    refreshConfig()
   })
 
   onBeforeUnmount(() => {
+    cancelAnimationFrame(rafId)
     preview?.destroy()
     stage?.destroy()
   })
 
   watch(
-    () => [JSON.stringify(project.value.overlay), project.value.canvas.width] as const,
+    () => [project.value.name, project.value.description, JSON.stringify(project.value.overlay), project.value.canvas.width] as const,
     () => {
       layout()
-      refresh()
+      refreshConfig()
     },
   )
 </script>

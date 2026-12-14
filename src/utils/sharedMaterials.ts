@@ -1,6 +1,7 @@
 import type { SharedMaterialAsset } from '@/types/material'
 import { siteLinks } from '@/config/site'
-import { triggerBlobDownload } from '@/utils/zipMaterial'
+import { digest } from '@/device/next'
+import { parseOpinfo } from './opinfo'
 
 function normalizeBaseUrl (url: string): string {
   return url.endsWith('/') ? url : `${url}/`
@@ -37,31 +38,23 @@ export function resolveSharedMaterialUrl (
   return new URL(path.replace(/^\//, ''), base).href
 }
 
-export type SharedManifestVersion = 'new' | 'old'
-
-const MANIFEST_FILES: Record<SharedManifestVersion, string> = {
-  new: 'new/manifest.json',
-  old: 'old/manifest.json',
-}
-
-export async function fetchSharedMaterialManifest (
-  version: SharedManifestVersion = 'new',
-): Promise<SharedMaterialAsset[]> {
-  const base = toAbsoluteBaseUrl(siteLinks.sharedMaterialsBase)
-  const url = new URL(MANIFEST_FILES[version], base).href
-  const res = await fetch(url)
+export async function fetchSharedMaterialManifest (): Promise<SharedMaterialAsset[]> {
+  const base = siteLinks.sharedMaterialsBase
+  const res = await fetch(new URL('manifest.json', base))
   if (!res.ok) {
     throw new Error(`加载素材清单失败 (${res.status})`)
   }
   const data: unknown = await res.json()
   if (!Array.isArray(data)) {
-    throw new Error(`${MANIFEST_FILES[version]} 格式无效`)
+    throw new TypeError('Next 素材清单格式无效')
   }
   const assets = data as SharedMaterialAsset[]
   return assets.map(a => ({
     ...a,
-    icon: resolveSharedMaterialUrl(a.icon, base+version+'/'),
-    preview: resolveSharedMaterialUrl(a.preview, base+version+'/'),
+    opinfo: parseOpinfo(a.overlay, a.name),
+    poster: resolveSharedMaterialUrl(a.poster, base),
+    icon: resolveSharedMaterialUrl(a.icon, base),
+    preview: resolveSharedMaterialUrl(a.preview, base),
   }))
 }
 
@@ -83,11 +76,18 @@ export async function downloadSharedMaterialZipFile (
     ? Number.parseInt(res.headers.get('Content-Length')!, 10)
     : null
 
+  async function checked (blob: Blob) {
+    if (blob.size !== asset.bytes || await digest(new Uint8Array(await blob.arrayBuffer())) !== asset.sha256) {
+      throw new Error('素材 ZIP 校验失败，请刷新清单后重试')
+    }
+    const filename = asset.zip || `${sanitizeDownloadName(asset.name)}.zip`
+    return new File([blob], filename, { type: 'application/zip' })
+  }
+
   if (!res.body) {
     const blob = await res.blob()
     onProgress?.(blob.size, blob.size)
-    const filename = asset.zip || `${sanitizeDownloadName(asset.name)}.zip`
-    return new File([blob], filename, { type: 'application/zip' })
+    return checked(blob)
   }
 
   const reader = res.body.getReader()
@@ -105,31 +105,7 @@ export async function downloadSharedMaterialZipFile (
   }
 
   const blob = new Blob(chunks as BlobPart[], { type: 'application/zip' })
-  const filename = asset.zip || `${sanitizeDownloadName(asset.name)}.zip`
-  return new File([blob], filename, { type: 'application/zip' })
-}
-
-export async function triggerSharedMaterialLocalDownload (
-  asset: SharedMaterialAsset,
-  onProgress?: (loaded: number, total: number | null) => void,
-): Promise<void> {
-  const file = await downloadSharedMaterialZipFile(asset, onProgress)
-  triggerBlobDownload(file, file.name)
-}
-
-/**
- * Embed/WebView 场景下的直链下载：跳过 fetch + Blob，直接由宿主浏览器
- * 或外层 WebView 处理 zip URL，避免跨域和无下载权限的问题。
- */
-export function navigateSharedMaterialDownload (asset: SharedMaterialAsset): void {
-  const url = resolveSharedMaterialUrl(asset.download_url)
-  if (!url) {
-    throw new Error('该素材没有下载地址')
-  }
-  if (typeof window === 'undefined') {
-    return
-  }
-  window.location.assign(url)
+  return checked(blob)
 }
 
 function sanitizeDownloadName (name: string): string {
@@ -145,37 +121,15 @@ export function filterSharedMaterials (
   if (badges.length > 0) {
     result = result.filter(a => badges.every(b => a.badges.includes(b)))
   }
-  const q = query.trim().toLowerCase()
+  const q = (query || '').trim().toLowerCase()
   if (!q) {
     return result
   }
   return result.filter(
     a =>
       a.name.toLowerCase().includes(q)
-      || a.desc.toLowerCase().includes(q),
+      || a.desc.toLowerCase().includes(q)
+      || a.opinfo.search.includes(q)
+      || a.badges.some(b => b.toLowerCase().includes(q)),
   )
-}
-
-/** 收集清单中出现过的所有 badge,按出现次数降序 */
-export function collectSharedMaterialBadges (assets: SharedMaterialAsset[]): string[] {
-  const counts = new Map<string, number>()
-  for (const a of assets) {
-    for (const b of a.badges) {
-      counts.set(b, (counts.get(b) ?? 0) + 1)
-    }
-  }
-  return [...counts.keys()].sort((x, y) => counts.get(y)! - counts.get(x)!)
-}
-
-export function badgeChipColor (badge: string): string | undefined {
-  switch (badge) {
-    case '干员信息': { return 'blue-grey'
-    }
-    case '图片叠加': { return 'teal'
-    }
-    case '有入场动画': { return 'deep-purple'
-    }
-    default: { return undefined
-    }
-  }
 }

@@ -2,7 +2,7 @@
 
 用 `epconfig.json` 给循环视频叠加姓名、编号和徽标。选一个模板，点预览图可放大，示例可以复制或下载成 JSON。查看某个字段时，在表格上方筛选，或用「目录与搜索」查找它在哪些模板里可用。
 
-1. 解开[素材编辑器导出的 ZIP](/docs/media#制作自己的素材)，打开其中的 `epconfig.json`。
+1. [素材编辑器](/editor) 的「叠加 UI」可直接选择下面十套模板。需要手动编辑时，解开[导出的 ZIP](/docs/media#制作自己的素材)，打开其中的 `epconfig.json`。
 2. 只换样式时，复制示例中的整个 `overlay` 对象。`overlay.type` 选模板，`overlay.options` 填资料。保留原包的视频路径、缩略图和 UUID。
 3. 制作独立新素材时，换一个 UUID。完整示例引用同目录的 `loop.mp4` 和 `icon.png`，下载的 JSON 只含配置，需配上自己的文件。
 4. 把配置和所有引用的文件压成一个 ZIP，每个包只放一份 `epconfig.json`。在[干员素材](/operators)里导入并发送。
@@ -36,7 +36,7 @@
 
 | 字段与类型 | 用途 | 必填或默认值 |
 | --- | --- | --- |
-| `version`<small>整数</small> | 素材格式版本。新包写 2。 | **必填** |
+| `version`<small>整数</small> | 素材格式版本。新包写 3。 | **必填** |
 | `uuid`<small>字符串</small> | 素材的唯一标识。新建素材时换一个 UUID，更新同一包时保留。 | **必填** |
 | `name`<small>字符串 · 39 B</small> | 列表显示名。部分模板也把它当作主名或副标题。 | 目录名 |
 | `description`<small>字符串 · 255 B</small> | 素材说明。旧 `image` 包的特定标记会触发碧蓝档案模板。 | (无描述) |
@@ -70,7 +70,7 @@
 
 ```json epconfig
 {
-  "version": 2,
+  "version": 3,
   "uuid": "01a7e3d6-1e6d-4abc-9182-7a02b9516001",
   "name": "北辰",
   "description": "明日方舟 · 字段示例",
@@ -105,8 +105,8 @@
 | `staff_text`<small>字符串 · 39 B</small> | 编号下面的一行身份或职务。 | `STAFF` |
 | `aux_text`<small>字符串 · 255 B</small> | 底部辅助文字，使用 `\n` 换行，建议不超过三行。 | `Operator of Rhodes Island\nUndefined/Rhodes Island\n Hypergryph` |
 | `color`<small>颜色</small> | 右下角渐变、扫描线与定位框的主题色。 | <span class="color-chip" style="background-color:#000000"></span>`#000000` |
-| `operator_class_icon`<small>图片路径</small> | 左下职业图标，按素材实际尺寸绘制，建议 50×50。 | 无图 |
-| `logo`<small>图片路径</small> | 右下渐变区内的标志，距右边与底边各 10。 | 无图 |
+| `operator_class_icon`<small>图片路径</small> | 左下职业图标，按素材实际尺寸绘制，720p 使用 100×100 PNG。 | 无图 |
+| `logo`<small>图片路径</small> | 右下三角渐变区内的标志，720p 距右边与底边各 20 像素，编辑器按 224×112 等比缩小以免左上角被裁切。 | 无图 |
 | `top_left_rhodes`<small>字符串 · 39 B</small> | 替换左侧 RHODES 竖向装饰字。建议用拉丁字符。部分已有包使用此字段切换到[终末地](/docs/epconfig#终末地)。 | 默认左侧装饰 |
 | `top_right_bar_text`<small>字符串 · 39 B</small> | 覆盖右侧栏的竖排字。第一个空格前的部分加粗。 | 默认右侧装饰 |
 
@@ -122,7 +122,7 @@
 
 ```json epconfig
 {
-  "version": 2,
+  "version": 3,
   "uuid": "01a7e3d6-1e6d-4abc-9182-7a02b9516002",
   "name": "白石凜",
   "description": "碧蓝档案 · 字段示例",
@@ -180,7 +180,7 @@
 
 ```json epconfig
 {
-  "version": 2,
+  "version": 3,
   "uuid": "01a7e3d6-1e6d-4abc-9182-7a02b9516003",
   "name": "岚川",
   "description": "终末地 · 字段示例",
@@ -228,7 +228,7 @@
 
 ```json epconfig
 {
-  "version": 2,
+  "version": 3,
   "uuid": "01a7e3d6-1e6d-4abc-9182-7a02b9516004",
   "name": "月岛 凛",
   "description": "BanG Dream! · 字段示例",
@@ -282,7 +282,7 @@
 
 ```json epconfig
 {
-  "version": 2,
+  "version": 3,
   "uuid": "01a7e3d6-1e6d-4abc-9182-7a02b9516005",
   "name": "弦月",
   "description": "崩坏：星穹铁道 · 字段示例",
@@ -336,7 +336,7 @@
 
 ```json epconfig
 {
-  "version": 2,
+  "version": 3,
   "uuid": "01a7e3d6-1e6d-4abc-9182-7a02b9516006",
   "name": "雾岛 澪",
   "description": "魔法少女的魔女审判 · 字段示例",
@@ -390,7 +390,7 @@
 
 ```json epconfig
 {
-  "version": 2,
+  "version": 3,
   "uuid": "01a7e3d6-1e6d-4abc-9182-7a02b9516007",
   "name": "栖风",
   "description": "原神 · 字段示例",
@@ -444,7 +444,7 @@
 
 ```json epconfig
 {
-  "version": 2,
+  "version": 3,
   "uuid": "01a7e3d6-1e6d-4abc-9182-7a02b9516008",
   "name": "橘夏",
   "description": "绝区零 · 字段示例",
@@ -498,7 +498,7 @@
 
 ```json epconfig
 {
-  "version": 2,
+  "version": 3,
   "uuid": "01a7e3d6-1e6d-4abc-9182-7a02b9516009",
   "name": "汐音",
   "description": "鸣潮 · 字段示例",
@@ -552,7 +552,7 @@
 
 ```json epconfig
 {
-  "version": 2,
+  "version": 3,
   "uuid": "01a7e3d6-1e6d-4abc-9182-7a02b9516010",
   "name": "白川 律",
   "description": "弹丸论破 V3 · 字段示例",

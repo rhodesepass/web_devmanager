@@ -4,6 +4,10 @@
 
 从 devman_web 分叉，沿用 Vue 3、TypeScript、Vuetify、素材编辑器、EPAS 传输与文件浏览器。管理对象为 srgncity / riscv64 的 ePass Next。设备连接只使用 WebUSB。应用源和在线素材库通过 HTTPS 读取公开文件，不向软件源发送设备凭据。
 
+## 通行证在线图标
+
+Web 和 Android 共用 [epmanifest 在线图标清单](https://epmanifest.iccmc.cc/eprv/opinfo-icons/manifest.json)。图标与清单在 eprv 工作区的 `opinfo-icons/` 统一维护，独立于网页发布。图像请求需要匿名 CORS，以便在裁剪画布中导出 PNG。
+
 ## 开发
 
 使用 Node 20.19 或较新的 LTS 和 npm，生成媒体测试样本时需安装含 libx264 与 libx265 的 ffmpeg。
@@ -17,20 +21,22 @@ npm run build
 npm run dev
 ```
 
-浏览器访问 localhost 或 HTTPS。生产站点提供 COOP、COEP 头供多线程 ffmpeg 使用。更改部署域名时同时检查配对链接、Android 清单、epntool 配对解析器与软件源响应头。
+浏览器访问 localhost 或 HTTPS。更改部署域名时同时检查配对链接、Android 清单、epntool 配对解析器与软件源响应头。
+
+素材工作台固定导出 epconfig v3 和 720×1280、30 或 60 fps 的 H.265 Main MP4。十套通行证按 [配置手册](src/manual/11-epconfig.md) 生成，用包内 PNG 作为徽标。编码在本地 Worker 中运行 [x265-kmp](https://github.com/Enaium/x265-kmp) 的 8 位 x265 WebAssembly 模块，由 [Mediabunny](https://github.com/Vanilagy/mediabunny) 封装 MP4。依赖版本和校验值见 `package-lock.json`，许可证随站点放在 `public/licenses/`。
 
 ## 代码入口
 
 - `src/device` 实现系统包、应用、设置、干员和擦身协议。`src/usb` 保证 EPAS 帧请求串行化。`epnbmc ble` 是 Linux 通过本地驱动调用 BMC 的命令，网页无需蓝牙权限。
 - `src/manual/NN-topic.md` 是随站点打包的可信文档。文档使用一级标题作为目录名，文件名前两位决定顺序，`/docs/topic` 支持直达。只渲染仓库中的 Markdown。
-- `/app` 供管理 APP 和快速上手扫码；`/pair#v=1&mode=…` 处理 ap、sta 和 ble。配对参数在 Vue Router 初始化前移出地址栏，不写入持久存储。网页不代手机加入热点。未配置正式移动端下载和签名关联。
-- `/materials/share?embed=1` 是 Android 素材库内嵌入口，使用 epmanifest 的独立新旧清单和相对预览路径。
+- `/app` 供管理 APP 和快速上手扫码；`/pair#v=1&mode=…` 处理 ap、sta 和 ble。配对参数在 Vue Router 初始化前移出地址栏，不写入持久存储。Android App Links 通过 `/.well-known/assetlinks.json` 校验证书，网页回落到指定包名的 Intent，安装区链接不带凭据。安装包与版本信息从 [Next Android 清单](https://epmanifest.iccmc.cc/android/manifest.json) 读取。
+- `/materials/share` 只读取 [Next 素材清单](https://epmanifest.iccmc.cc/operators/next/manifest.json)，按清单地址解析封面、缩略图和循环预览。Android 原生界面共用此清单。新素材写 epconfig v3。
 - `src/components/FlashSession.vue` 负责 USB 切换、重连和校验。`src/device/bmc.ts` 验证 BMC 结构、活动槽、开机图双区记录和启动结果。`src/device/esp.ts` 负责 ESP32-C3 下载协议，使用 Espressif [esp-flasher-stub v1.0.0](https://github.com/espressif/esp-flasher-stub/releases/tag/v1.0.0) 的 C3 内存程序。MIT 许可随站点提供。
 - [系统更新](/system) 支持系统 ZIP 和单个 BMC 应用 bin。仅更新用户勾选的 NAND 分区、BMC 应用槽和开机图，保留 ESP 引导、分区表、OTA 元数据及 NVS。[开机图](/studio) 可以读取当前状态、制作和写入图片、恢复设备默认图。
 
 ## 共用桥镜像
 
-在已配置本地源码的 Buildroot 中执行 `make uopbridge-rebuild`，取得 `output/images/uopbridge/bridge-srgncity.bin`。Vite 直接读取 CLI 的这份文件与同目录树的 `u-boot.itb`。默认镜像目录为 `~/epass/eprv/buildroot-next/output/images`，可用 `EPASS_IMAGES` 指向同一版本的镜像目录。维护引导需要支持 `mstmfinish` 和 `EPASS-DFU-NEXT`。首次引入新的 U-Boot 补丁时需让 Buildroot 重新应用补丁并生成发布清单。
+在已配置本地源码的 Buildroot 中执行 `make uopbridge-rebuild`，取得 `output/images/uopbridge/bridge-srgncity.bin`。Vite 直接读取 CLI 的这份文件与同目录树的 `u-boot.itb`。构建与部署默认读取同一工作区的 `../buildroot-next/output/images`，可用 `EPASS_IMAGES` 指向同一版本的镜像目录。维护引导需要支持 `mstmfinish` 和 `EPASS-DFU-NEXT`。首次引入新的 U-Boot 补丁时需让 Buildroot 重新应用补丁并生成发布清单。
 
 网页通过 FEL 核对 D1s 的芯片标识。独立刷 BMC 或 Logo 直接从共享桥偏移 20 启动，混合更新将桥预装到 DDR，信箱标志位 4 和 5 分别选择直接交桥及 WebUSB。CLI 通过偏移 0 或不设置位 5 的 DFU 入口使用原来的 CDC 和 SWIO。WebUSB 模式使用带本板序列号的 vendor bulk 接口，不使用串口控制线。仅刷 NAND 时通过位 3 请求冷启动，写完回到 APP 后通过 `epnbmc hash` 校验。
 

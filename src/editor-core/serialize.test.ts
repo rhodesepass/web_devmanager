@@ -34,6 +34,16 @@ describe('serialize v3 roundtrip', () => {
     expect(out).toEqual(p)
   })
 
+  it('360 工程按比例转换坐标、缩放和模糊半径，重新打开不会重复换算', () => {
+    const p = sampleProject()
+    p.canvas = CANVAS_360
+    const converted = deserializeProject(serializeProject(p))
+    const clip = converted.segments.loop.tracks[0].clips[0]
+    expect(clip.keyframes[0]).toMatchObject({ x: 360, y: 640, scaleX: 2, scaleY: 2 })
+    expect(clip.effects[0].params.px).toBe(8)
+    expect(deserializeProject(serializeProject(converted))).toEqual(converted)
+  })
+
   it('空工程往返一致', () => {
     const p = createProject()
     expect(deserializeProject(serializeProject(p))).toEqual(p)

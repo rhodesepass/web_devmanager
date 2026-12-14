@@ -8,6 +8,7 @@ import {
   OVERLAY_LOGO_FILE,
   OVERLAY_OP_ICON_FILE,
 } from './epconfig'
+import { profileFiles } from './profile'
 
 export interface MaterialFile {
   name: string
@@ -64,6 +65,16 @@ export function buildMaterialFiles (input: PackageInput): MaterialFile[] {
   }
   if (project.overlay.type === 'image' && input.overlayImagePng) {
     files.push({ name: OVERLAY_IMAGE_FILE, data: input.overlayImagePng })
+  }
+  const overlay = project.overlay
+  if (overlay.type !== 'none' && overlay.type !== 'arknights' && overlay.type !== 'image') {
+    for (const { name, url } of profileFiles(overlay)) {
+      const data = Uint8Array.from(atob(url.slice('data:image/png;base64,'.length)), c => c.codePointAt(0)!)
+      if (data.length === 0) {
+        throw new Error('通行证图片为空')
+      }
+      files.push({ name, data })
+    }
   }
   return files
 }
