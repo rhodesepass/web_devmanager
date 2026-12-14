@@ -105,7 +105,7 @@ describe('USB 外设传输', () => {
     await expect(checkBmc(extended)).rejects.toThrow()
   })
 
-  it('组合更新交接至 S 模式且不设置用户数据擦除标志', () => {
+  it('组合更新交接至 M 模式且不设置用户数据擦除标志', () => {
     const bytes = mailbox([0, 100, 200], true, { size: 8192, sha: new Uint8Array(32).fill(17) })
     expect(bytes[9]).toBe(0x34)
     expect(bytes.length).toBe(60)

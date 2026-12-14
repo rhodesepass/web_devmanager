@@ -1,5 +1,4 @@
 import type { DeviceClient } from './types'
-import maintenance from '@epass-images/u-boot.itb?url'
 import bridgeImage from '@epass-images/uopbridge/bridge-srgncity.bin?url'
 import { unzipSync } from 'fflate'
 import sidCode from '@/assets/sid.bin?url'
@@ -37,7 +36,7 @@ export async function parseSystem (file: Blob) {
     || await digest(archive['packages/packages.json']!) !== meta.packages.sha256) {
     throw new Error('系统包清单、平台或 ABI 不匹配')
   }
-  for (const key of ['srgnboot.bin', 'u-boot.itb', 'esp/epass_bmc.bin', ...Object.values(files)]) {
+  for (const key of ['srgnboot.bin', 'esp/epass_bmc.bin', ...Object.values(files)]) {
     const data = archive[key]
     const artifact = meta.artifacts[key]
     if (!data?.length || data.length !== artifact?.bytes || await digest(data) !== artifact.sha256) {
@@ -96,15 +95,6 @@ export function mailbox (sizes: number[], fs = false, bridge?: { size: number, s
   }
   return result
 }
-export async function getMaintenance () {
-  const res = await fetch(maintenance)
-  const data = new Uint8Array(await res.arrayBuffer())
-  if (!res.ok || new DataView(data.buffer).getUint32(0) !== 0xd0_0d_fe_ed || data.length > 4 * 1_048_576) {
-    throw new Error('无法读取本地维护引导')
-  }
-  return data
-}
-
 export async function getBridge () {
   const res = await fetch(bridgeImage)
   const bytes = new Uint8Array(await res.arrayBuffer())
@@ -114,7 +104,7 @@ export async function getBridge () {
   return bytes
 }
 
-export async function startDfu (device: USBDevice, id: string, system: Release | undefined, targets: Target[], fit: Uint8Array | undefined, fs: boolean, report: Progress, bridge?: Uint8Array) {
+export async function startDfu (device: USBDevice, id: string, system: Release | undefined, targets: Target[], fs: boolean, report: Progress, bridge?: Uint8Array) {
   if (device.vendorId !== 0x1f_3a || device.productId !== 0xef_e8) {
     throw new Error('请选择 D1s FEL')
   }
@@ -142,7 +132,7 @@ export async function startDfu (device: USBDevice, id: string, system: Release |
       await fel.exec(0x2_00_00 + 20)
       return
     }
-    if (!system || !fit) {
+    if (!system) {
       throw new Error('系统镜像不完整')
     }
     report('初始化 D1s 内存')
@@ -152,9 +142,6 @@ export async function startDfu (device: USBDevice, id: string, system: Release |
     if ((await fel.version()).id !== 0x18_59_00) {
       throw new Error('DDR 初始化后芯片识别失败')
     }
-    const info = new Uint8Array(36)
-    new DataView(info.buffer).setUint32(0, fit.length, true)
-    info.set(new Uint8Array(await crypto.subtle.digest('SHA-256', new Uint8Array(fit))), 4)
     const sizes = partitions.map(k => targets.includes(k) ? system.archive[files[k]]!.length : 0)
     const desc = bridge && {
       size: bridge.length,
@@ -164,9 +151,7 @@ export async function startDfu (device: USBDevice, id: string, system: Release |
     if (bridge) {
       await fel.write(0x40_11_00_00, bridge)
     }
-    await fel.write(0x40_10_21_00, info)
-    report('加载临时维护引导')
-    await fel.write(0x41_00_00_00, fit)
+    report('启动 srgnboot DFU')
     await fel.exec(0x2_00_64)
   } finally {
     await device.close().catch(() => {})

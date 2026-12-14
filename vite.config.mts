@@ -2,7 +2,7 @@ import { fileURLToPath, URL } from 'node:url'
 import Vue from '@vitejs/plugin-vue'
 import Fonts from 'unplugin-fonts/vite'
 import { defineConfig } from 'vite'
-import { bridge, checkImages, images, maintenance } from './vite.config.images'
+import { bridge, checkImages, images } from './vite.config.images'
 import Vuetify, { transformAssetUrls } from 'vite-plugin-vuetify'
 
 checkImages()
@@ -48,7 +48,7 @@ export default defineConfig({
   },
   server: {
     port: 3000,
-    fs: { allow: [fileURLToPath(new URL('.', import.meta.url)), bridge, maintenance] },
+    fs: { allow: [fileURLToPath(new URL('.', import.meta.url)), bridge] },
     headers: {
       'Cross-Origin-Opener-Policy': 'same-origin',
       'Cross-Origin-Embedder-Policy': 'require-corp',

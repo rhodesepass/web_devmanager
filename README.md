@@ -36,7 +36,7 @@ npm run dev
 
 ## 共用桥镜像
 
-在已配置本地源码的 Buildroot 中执行 `make uopbridge-rebuild`，取得 `output/images/uopbridge/bridge-srgncity.bin`。Vite 直接读取 CLI 的这份文件与同目录树的 `u-boot.itb`。构建与部署默认读取同一工作区的 `../buildroot-next/output/images`，可用 `EPASS_IMAGES` 指向同一版本的镜像目录。维护引导需要支持 `mstmfinish` 和 `EPASS-DFU-NEXT`。首次引入新的 U-Boot 补丁时需让 Buildroot 重新应用补丁并生成发布清单。
+在已配置本地源码的 Buildroot 中执行 `make uopbridge-rebuild`，取得 `output/images/uopbridge/bridge-srgncity.bin`。Vite 直接读取 CLI 的这份桥镜像，首级由系统 ZIP 中的 `srgnboot.bin` 提供。构建与部署默认读取同一工作区的 `../buildroot-next/output/images`，可用 `EPASS_IMAGES` 指向同一版本的镜像目录。srgnboot 检查桥的长度和摘要，完成 DFU 后直接进入桥的 WebUSB 模式。
 
 网页通过 FEL 核对 D1s 的芯片标识。独立刷 BMC 或 Logo 直接从共享桥偏移 20 启动，混合更新将桥预装到 DDR，信箱标志位 4 和 5 分别选择直接交桥及 WebUSB。CLI 通过偏移 0 或不设置位 5 的 DFU 入口使用原来的 CDC 和 SWIO。WebUSB 模式使用带本板序列号的 vendor bulk 接口，不使用串口控制线。仅刷 NAND 时通过位 3 请求冷启动，写完回到 APP 后通过 `epnbmc hash` 校验。
 
@@ -50,4 +50,4 @@ npm run dev
 
 ## 来源
 
-头图由 ePass Next 机械工程的整机装配、实际丝印和快速上手的播放画面合成。字体来自配套移动管理器，许可证在 `public/licenses/`。预设徽章与板端使用同一份图案。U-Boot 和所用依赖、第三方图片分别适用各自的许可。
+头图由 ePass Next 机械工程的整机装配、实际丝印和快速上手的播放画面合成。字体来自配套移动管理器，许可证在 `public/licenses/`。预设徽章与板端使用同一份图案。srgnboot 和所用依赖、第三方图片分别适用各自的许可。

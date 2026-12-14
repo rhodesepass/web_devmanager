@@ -43,7 +43,7 @@
   import { useNext } from '@/composables/useNext'
   import { type BmcImage, LogoFallbackError, program, type Receipt, type Runtime, runtime, validateLogo, verifyPeripheral } from '@/device/bmc'
   import { bridgeFilter, EspBridge, matchBridge } from '@/device/esp'
-  import { getBridge, getMaintenance, readSerial, type Release, startDfu, type Target, verify, writeDfu } from '@/device/firmware'
+  import { getBridge, readSerial, type Release, startDfu, type Target, verify, writeDfu } from '@/device/firmware'
   import { run, wait } from '@/device/next'
   import { formatBytes } from '@/utils/format'
 
@@ -115,7 +115,6 @@
     return stages
   })
   let id = ''
-  let fit: Uint8Array | undefined
   let bridge: Uint8Array | undefined
   let previous: Runtime | undefined
   let receipt: Receipt | undefined
@@ -136,7 +135,7 @@
     epoch++
     fallback.value = false
     step.value = 'idle'
-    fit = bridge = previous = receipt = undefined
+    bridge = previous = receipt = undefined
     plan.value = undefined
     window.removeEventListener('beforeunload', guard)
     lock.end()
@@ -192,7 +191,6 @@
       id = await readSerial(c)
       if (request.targets.length > 0) {
         if (!request.system) throw new Error('请先选择系统 ZIP')
-        fit = await getMaintenance()
       }
       if (request.bmc || request.logo) {
         previous = await runtime(c)
@@ -271,7 +269,7 @@
       switch (step.value) {
         case 'fel': {
           const d = await navigator.usb.requestDevice({ filters: [{ vendorId: 0x1f_3a, productId: 0xef_e8 }] })
-          await startDfu(d, id, request.system, request.targets, fit, !!request.fs, report, bridge)
+          await startDfu(d, id, request.system, request.targets, !!request.fs, report, bridge)
           if (request.targets.length > 0) next('dfu', '等待 DFU。首次连接请选择 USB download gadget。')
           else afterNand()
           break
