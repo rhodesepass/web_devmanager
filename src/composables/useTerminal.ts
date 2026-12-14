@@ -1,5 +1,5 @@
 import { ref, type Ref } from 'vue'
-import type { UsbResponderClient } from '@/usb'
+import type { DeviceClient } from '@/device/types'
 import { useNotifications } from './useNotifications'
 
 export interface TerminalLine {
@@ -10,7 +10,7 @@ export interface TerminalLine {
 
 const decoder = new TextDecoder()
 
-export function useTerminal (client: Ref<UsbResponderClient | null>) {
+export function useTerminal (client: Ref<DeviceClient | null>) {
   const { notify } = useNotifications()
   const commandInput = ref('')
   const lines = ref<TerminalLine[]>([])
@@ -21,7 +21,7 @@ export function useTerminal (client: Ref<UsbResponderClient | null>) {
   async function execute (cmd?: string) {
     if (executing.value) return
     const command = cmd ?? commandInput.value.trim()
-    if (!command || !client.value) return
+    if (!command || !client.value?.capabilities.shell) return
     commandInput.value = ''
     commandHistory.value.push(command)
     historyIndex.value = commandHistory.value.length

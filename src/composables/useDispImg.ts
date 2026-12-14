@@ -1,4 +1,4 @@
-import type { UsbResponderClient } from '@/usb'
+import type { DeviceClient } from '@/device/types'
 import { effectScope, ref, watch } from 'vue'
 import {
   DISP_IMG_DIR,
@@ -45,7 +45,7 @@ const transferring = ref(false)
 const transferProgress = ref<DispImgTransferProgress | null>(null)
 
 /** 当前缓存对应哪个 client 实例；与 client.value 不一致即视为缓存失效 */
-let cachedClient: UsbResponderClient | null = null
+let cachedClient: DeviceClient | null = null
 
 function invalidate () {
   cachedClient = null
@@ -168,7 +168,10 @@ export function useDispImg () {
         transferProgress.value = { fileName: name, bytes: sent, total, isUpload: true }
         transferLock.update(name, sent, total)
       })
-      notify('已上传扩列图', 'success')
+      await c.reloadAssets().then(
+        () => notify('扩列图已上传并刷新', 'success'),
+        () => notify('扩列图已上传，通行证未确认刷新', 'warning'),
+      )
       needRefresh = true
     } catch (error: unknown) {
       const msg = error instanceof Error ? error.message : String(error)

@@ -119,7 +119,7 @@
   const fileInput = ref<HTMLInputElement | null>(null)
   const imageEl = ref<HTMLImageElement | null>(null)
   const imageSrc = ref<string | null>(null)
-  const resolutionValue = ref<string>(DISP_IMG_RESOLUTIONS[0].value)
+  const resolutionValue = ref<string>('720x1280')
   const processing = ref(false)
 
   let cropper: Cropper | null = null

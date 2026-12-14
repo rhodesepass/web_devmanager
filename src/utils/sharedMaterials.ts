@@ -40,16 +40,8 @@ export function resolveSharedMaterialUrl (
 export type SharedManifestVersion = 'new' | 'old'
 
 const MANIFEST_FILES: Record<SharedManifestVersion, string> = {
-  new: 'manifest_new.json',
-  old: 'manifest.json',
-}
-
-/** manifest_new 中 icon/preview 仍写作 previews/,实际文件位于 previews_new/ */
-function remapNewPreviewPath (path: string | null): string | null {
-  if (path && path.startsWith('previews/')) {
-    return `previews_new/${path.slice('previews/'.length)}`
-  }
-  return path
+  new: 'new/manifest.json',
+  old: 'old/manifest.json',
 }
 
 export async function fetchSharedMaterialManifest (
@@ -66,13 +58,10 @@ export async function fetchSharedMaterialManifest (
     throw new Error(`${MANIFEST_FILES[version]} 格式无效`)
   }
   const assets = data as SharedMaterialAsset[]
-  if (version !== 'new') {
-    return assets
-  }
   return assets.map(a => ({
     ...a,
-    icon: remapNewPreviewPath(a.icon),
-    preview: remapNewPreviewPath(a.preview),
+    icon: resolveSharedMaterialUrl(a.icon, base+version+'/'),
+    preview: resolveSharedMaterialUrl(a.preview, base+version+'/'),
   }))
 }
 

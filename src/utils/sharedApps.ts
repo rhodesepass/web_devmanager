@@ -3,22 +3,38 @@ import { siteLinks } from '@/config/site'
 import { resolveSharedMaterialUrl } from '@/utils/sharedMaterials'
 import { triggerBlobDownload } from '@/utils/zipMaterial'
 
+export type SharedAppPlatform = 'f1c' | 'next'
+
 /** 解析商店 manifest 内的相对路径(icon/preview/download_url) */
-export function resolveSharedAppUrl (path: string | null | undefined): string | null {
-  return resolveSharedMaterialUrl(path, siteLinks.sharedAppsBase)
+export function resolveSharedAppUrl (
+  path: string | null | undefined,
+  platform: SharedAppPlatform = 'f1c',
+): string | null {
+  const base = `${siteLinks.sharedAppsBase.replace(/\/$/, '')}/${platform === 'next' ? 'next/' : ''}`
+  return resolveSharedMaterialUrl(path, base)
 }
 
-export async function fetchSharedAppManifest (): Promise<SharedAppEntry[]> {
-  const url = resolveSharedAppUrl('manifest.json')!
+export async function fetchSharedAppManifest (
+  platform: SharedAppPlatform = 'f1c',
+): Promise<SharedAppEntry[]> {
+  const url = resolveSharedAppUrl('manifest.json', platform)!
   const res = await fetch(url)
   if (!res.ok) {
     throw new Error(`加载应用清单失败 (${res.status})`)
   }
   const data: unknown = await res.json()
   if (!Array.isArray(data)) {
-    throw new Error('manifest.json 格式无效')
+    throw new TypeError('manifest.json 格式无效')
   }
-  return (data as Record<string, unknown>[]).map(normalizeEntry)
+  return (data as Record<string, unknown>[]).map(raw => {
+    const entry = normalizeEntry(raw)
+    return {
+      ...entry,
+      icon: resolveSharedAppUrl(entry.icon, platform),
+      preview: resolveSharedAppUrl(entry.preview, platform),
+      download_url: resolveSharedAppUrl(entry.download_url, platform),
+    }
+  })
 }
 
 function normalizeEntry (raw: Record<string, unknown>): SharedAppEntry {

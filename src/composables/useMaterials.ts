@@ -1,4 +1,6 @@
-import type { UsbResponderClient } from '@/usb'
+import { publish } from '@/device/operators'
+import { getDevicePlatform } from '@/config/devicePlatforms'
+import type { DeviceClient } from '@/device/types'
 import { computed, effectScope, ref, watch } from 'vue'
 import {
   type MaterialLoadProgress,
@@ -42,7 +44,7 @@ function revokeIconUrls (materials: RemoteMaterial[]) {
 }
 
 async function materialDirExists (
-  client: UsbResponderClient,
+  client: DeviceClient,
   storage: MaterialStorage,
   dirName: string,
 ): Promise<boolean> {
@@ -55,7 +57,7 @@ async function materialDirExists (
   }
 }
 
-// 设备素材列表挂在模块上而非组件闭包里：缓存边界是"一次 USB 连接"，
+// 设备素材列表挂在模块上而非组件闭包里：缓存边界是一次设备连接，
 // 同一次连接内来回切页面直接复用，不再逐个目录重扫。
 const { client, devInfo } = useUsb()
 const { notify } = useNotifications()
@@ -70,7 +72,7 @@ const loadProgress = ref<MaterialLoadProgress | null>(null)
 let iconLoadGeneration = 0
 
 /** 当前缓存对应哪个 client 实例；与 client.value 不一致即视为缓存失效 */
-let cachedClient: UsbResponderClient | null = null
+let cachedClient: DeviceClient | null = null
 
 const storageOptions = computed(() => {
   const opts = [MATERIAL_STORAGES.nand]
@@ -90,14 +92,7 @@ export function useMaterials () {
       return
     }
     try {
-      const result = await client.value.commandExec('epassctl prts reload_assets')
-      if (result.exitCode !== 0) {
-        const err = new TextDecoder().decode(result.stderr).trim()
-        notify(
-          `素材已传输，但 reload_assets 失败${err ? `: ${err}` : ''}`,
-          'warning',
-        )
-      }
+      await client.value.reloadAssets()
     } catch (error: unknown) {
       const msg = error instanceof Error ? error.message : String(error)
       notify(`素材已传输，但 reload_assets 失败: ${msg}`, 'warning')
@@ -386,8 +381,12 @@ export function useMaterials () {
     storage: MaterialStorage,
     options: { skipReload?: boolean } = {},
   ) {
-    if (!client.value) {
+    const current = client.value
+    if (!current) {
       return
+    }
+    const assertCurrent = () => {
+      if (client.value !== current) throw new Error('设备连接已变化，素材上传已停止')
     }
     transferring.value = true
     transferProgress.value = { fileName: '解压 zip…', bytes: 0, total: 1, isUpload: true }
@@ -396,27 +395,38 @@ export function useMaterials () {
 
     try {
       const extracted = await extractMaterialFromZip(file)
+      assertCurrent()
       const existingStorage = await findExistingMaterialStorage(extracted.uuid)
+      assertCurrent()
       if (existingStorage) {
         const label = MATERIAL_STORAGES[existingStorage].displayLabel
         notify(`设备上已存在该素材「${extracted.name}」（${label}），已跳过上传`, 'warning')
         return
       }
 
+      if (getDevicePlatform(useUsb().devInfo.value) === 'next') {
+        await publish(current,storage,[extracted],transferLock.update)
+        invalidate()
+        notify('已发布素材 ' + extracted.name, 'success')
+        return
+      }
       const dirPath = materialDirPath(storage, extracted.uuid)
+      const workDir = dirPath
       const totalBytes = extracted.files.reduce((sum, f) => sum + f.data.byteLength, 0)
 
-      await assertStorageCapacity(client.value, storage, totalBytes)
+      await assertStorageCapacity(current, storage, totalBytes)
+      assertCurrent()
 
       let sent = 0
 
-      await client.value.dirMkdir(dirPath, true)
+      await current.dirMkdir(workDir, true)
 
       for (const item of extracted.files) {
-        const remotePath = `${dirPath}/${item.name}`
+        assertCurrent()
+        const remotePath = `${workDir}/${item.name}`
         const uploadFile = bytesToFile(item.data, item.name)
-        await client.value.filePut(uploadFile, remotePath, (current, _total) => {
-          const bytes = sent + current
+        await current.filePut(uploadFile, remotePath, (progress, _total) => {
+          const bytes = sent + progress
           transferProgress.value = {
             fileName: item.name,
             bytes,
@@ -427,6 +437,9 @@ export function useMaterials () {
         })
         sent += item.data.byteLength
       }
+
+
+      assertCurrent()
 
       // 批量上传时跳过每次的重载/刷新，由调用方在整批结束后统一执行一次
       if (options.skipReload) {
@@ -448,6 +461,7 @@ export function useMaterials () {
 
     // 补读要发 USB 请求，放在锁里会让"已上传"提示弹出后遮罩仍停在 100% 不动，看着像卡死
     if (uploadedDir) {
+      assertCurrent()
       await appendMaterial(storage, uploadedDir)
     }
   }

@@ -1,8 +1,8 @@
 <template>
   <div class="terminal-page d-flex flex-column">
     <PageHeader
-      title="虚拟终端"
-      subtitle="通过设备串口进行交互式调试"
+      title="USB 终端"
+      subtitle="每条命令在设备的独立 Shell 中执行。"
     />
 
     <TerminalView :client="client" class="flex-grow-1" />

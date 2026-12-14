@@ -43,9 +43,8 @@ describe('createProject 默认值', () => {
     expect(p.segments.loop.tracks).toEqual([])
     expect(p.segments.intro.tracks).toEqual([])
     expect(p.introEnabled).toBe(false)
-    // 过渡默认 fade 500ms
-    expect(p.transitionLoop).toEqual({ type: 'fade', durationUs: 500_000, backgroundColor: '#000000' })
-    expect(p.transitionIn).toEqual({ type: 'fade', durationUs: 500_000, backgroundColor: '#000000' })
+    expect(p.transitionLoop).toEqual({ type: 'fade', durationUs: 300_000, backgroundColor: '#000000' })
+    expect(p.transitionIn).toEqual({ type: 'fade', durationUs: 300_000, backgroundColor: '#000000' })
     expect(p.fps).toBe(60)
     expect(p.encodePreset).toBe('animation')
   })

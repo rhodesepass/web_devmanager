@@ -1,4 +1,4 @@
-import type { UsbResponderClient } from '@/usb'
+import type { DeviceClient } from '@/device/types'
 import { MATERIAL_STORAGES, type MaterialStorage } from '@/types/material'
 import { formatBytes } from './format'
 
@@ -12,7 +12,7 @@ export function storageOfPath (path: string): MaterialStorage {
 }
 
 export async function assertStorageCapacity (
-  client: UsbResponderClient,
+  client: DeviceClient,
   storage: MaterialStorage,
   requiredBytes: number,
 ): Promise<void> {

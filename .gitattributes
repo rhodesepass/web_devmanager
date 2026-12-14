@@ -1,0 +1,3 @@
+# 分叉保留上游的 CRLF 文件，检查时仍报告行尾空格。
+*.ts whitespace=cr-at-eol
+*.vue whitespace=cr-at-eol

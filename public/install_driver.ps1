@@ -1,10 +1,10 @@
 # ePass Windows libusb driver one-click installer
-# Usage: powershell -ExecutionPolicy ByPass -c "irm https://epm.iccmc.cc/install_driver.ps1 | iex"
+# Usage: powershell -ExecutionPolicy ByPass -c "irm https://epnext.iccmc.cc/install_driver.ps1 | iex"
 # Note: messages are in English on purpose — `irm | iex` may decode
 # non-ASCII text with the wrong codepage on Windows PowerShell 5.1.
 $ErrorActionPreference = 'Stop'
 
-$zipUrl = 'https://epm.iccmc.cc/epass_driver.zip'
+$zipUrl = 'https://epnext.iccmc.cc/epass_driver.zip'
 $dir = Join-Path $env:TEMP 'epass_driver_install'
 $zip = Join-Path $dir 'epass_driver.zip'
 

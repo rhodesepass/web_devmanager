@@ -2,9 +2,10 @@ import { fileURLToPath, URL } from 'node:url'
 import Vue from '@vitejs/plugin-vue'
 import Fonts from 'unplugin-fonts/vite'
 import { defineConfig } from 'vite'
+import { bridge, checkImages, images, maintenance } from './vite.config.images'
 import Vuetify, { transformAssetUrls } from 'vite-plugin-vuetify'
 
-// https://vitejs.dev/config/
+checkImages()
 export default defineConfig({
   plugins: [
     Vue({
@@ -32,6 +33,7 @@ export default defineConfig({
   define: { 'process.env': {} },
   resolve: {
     alias: {
+      '@epass-images': images,
       '@': fileURLToPath(new URL('src', import.meta.url)),
     },
     extensions: [
@@ -50,6 +52,7 @@ export default defineConfig({
   },
   server: {
     port: 3000,
+    fs: { allow: [fileURLToPath(new URL('.', import.meta.url)), bridge, maintenance] },
     // 多线程 ffmpeg.wasm 需要 SharedArrayBuffer => 跨源隔离
     headers: {
       'Cross-Origin-Opener-Policy': 'same-origin',

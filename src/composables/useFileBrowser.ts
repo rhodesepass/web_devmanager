@@ -1,6 +1,6 @@
 import { ref, computed, getCurrentScope, onScopeDispose, watch, type Ref } from 'vue'
 import JSZip from 'jszip'
-import type { UsbResponderClient } from '@/usb'
+import type { DeviceClient } from '@/device/types'
 import { assertStorageCapacity, storageOfPath } from '@/utils/deviceStorage'
 import { useNotifications } from './useNotifications'
 import { useTransferLock } from './useTransferLock'
@@ -56,7 +56,7 @@ export function isPreviewable (entry: FileEntry): boolean {
   return TEXT_EXTS.has(ext) || IMAGE_EXTS.has(ext)
 }
 
-export function useFileBrowser (client: Ref<UsbResponderClient | null>) {
+export function useFileBrowser (client: Ref<DeviceClient | null>) {
   const { notify } = useNotifications()
   const transferLock = useTransferLock()
   // 起始目录 /root:路径体系是相对设备根的,'.' 代表根,故写作 'root'

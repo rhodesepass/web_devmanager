@@ -160,19 +160,21 @@
 
 <script lang="ts" setup>
   import type { AppStorage, RemoteApp, SharedAppEntry } from '@/types/app'
-  import { computed, onMounted, ref } from 'vue'
+  import { computed, ref, watch } from 'vue'
   import AppList from '@/components/AppList.vue'
   import ConfirmDialog from '@/components/ConfirmDialog.vue'
   import PageHeader from '@/components/PageHeader.vue'
   import { useApps } from '@/composables/useApps'
   import { useNotifications } from '@/composables/useNotifications'
   import { useUsb } from '@/composables/useUsb'
+  import { getDevicePlatform } from '@/config/devicePlatforms'
   import { clearAllAppIconCache } from '@/utils/appIconCache'
   import { formatBytes } from '@/utils/format'
   import { fetchSharedAppManifest, updatableUuidSet } from '@/utils/sharedApps'
 
   const { notify } = useNotifications()
   const { connected, devInfo } = useUsb()
+  const appPlatform = computed(() => connected.value ? getDevicePlatform(devInfo.value) : 'f1c')
 
   const sdMounted = computed(() => devInfo.value?.sd_mounted === '1')
 
@@ -198,13 +200,18 @@
     updatableUuidSet(storeEntries.value, apps.value),
   )
 
-  onMounted(async () => {
+  let manifestGeneration = 0
+  watch(appPlatform, async platform => {
+    const generation = ++manifestGeneration
+    storeEntries.value = []
+    if (platform === 'unknown') return
     try {
-      storeEntries.value = await fetchSharedAppManifest()
+      const entries = await fetchSharedAppManifest(platform)
+      if (generation === manifestGeneration) storeEntries.value = entries
     } catch {
       // 静默失败
     }
-  })
+  }, { immediate: true, flush: 'sync' })
 
   const transferPercent = computed(() => {
     const p = transferProgress.value

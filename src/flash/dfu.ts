@@ -3,6 +3,7 @@ import { DFU_TIMEOUT_MS } from './constants'
 
 export const DFU_DETACH = 0
 export const DFU_DNLOAD = 1
+export const DFU_UPLOAD = 2
 export const DFU_GETSTATUS = 3
 export const DFU_CLRSTATUS = 4
 export const DFU_ABORT = 6
@@ -172,7 +173,7 @@ function parseAltInfos (descriptor: Uint8Array): RawAltInfo[] {
  * Resolve the human-readable name for each (interface, alt) pair by reading
  * raw USB string descriptors. Returns a map keyed by `${ifaceNumber}/${alt}`.
  */
-async function resolveAltNames (
+export async function resolveAltNames (
   device: USBDevice,
 ): Promise<Map<string, string>> {
   const result = new Map<string, string>()
@@ -211,6 +212,22 @@ export class DfuClient {
     const payload = data ?? new Uint8Array(0)
     await this.controlOut(DFU_DNLOAD, this.transaction & 0xff_ff, payload)
     this.transaction += 1
+  }
+
+  /** 读一块数据（DFU_UPLOAD）。返回短包（< length）表示设备侧已读完 */
+  async upload (length: number): Promise<Uint8Array> {
+    const result = await this.device.controlTransferIn({
+      requestType: 'class',
+      recipient: 'interface',
+      request: DFU_UPLOAD,
+      value: this.transaction & 0xff_ff,
+      index: this.interfaceNumber,
+    }, length)
+    if (result.status !== 'ok' || !result.data) {
+      throw new Error(`DFU upload failed: ${result.status}`)
+    }
+    this.transaction += 1
+    return new Uint8Array(result.data.buffer, result.data.byteOffset, result.data.byteLength)
   }
 
   async getStatus (): Promise<DfuStatus> {
@@ -485,6 +502,45 @@ export async function downloadDfuImage (
   }
   await client.download(null)
   await waitManifest(client, log)
+}
+
+/**
+ * 把一个 alt 的内容整个读回来（等价 dfu-util -U）：从 dfuIDLE 反复 DFU_UPLOAD，
+ * 设备返回短包即为读完，随后自动回到 dfuIDLE。u-boot 的 raw mtd alt 会精确返回
+ * dfu_alt_info 里声明的区间长度。
+ */
+export async function uploadDfuImage (
+  device: USBDevice,
+  ifaceNumber: number,
+  transferSize = 2048,
+  onProgress: (done: number) => void = () => {},
+  log?: DfuLogger,
+): Promise<Uint8Array> {
+  const client = new DfuClient(device, ifaceNumber)
+  client.resetTransaction()
+  await ensureDfuIdle(client, log)
+
+  const chunks: Uint8Array[] = []
+  let received = 0
+  while (true) {
+    const chunk = await client.upload(transferSize)
+    if (chunk.length > 0) {
+      chunks.push(chunk)
+      received += chunk.length
+      onProgress(received)
+    }
+    if (chunk.length < transferSize) {
+      break
+    }
+  }
+
+  const out = new Uint8Array(received)
+  let offset = 0
+  for (const chunk of chunks) {
+    out.set(chunk, offset)
+    offset += chunk.length
+  }
+  return out
 }
 
 async function waitUntilDownloadIdle (client: DfuClient, log?: DfuLogger): Promise<void> {

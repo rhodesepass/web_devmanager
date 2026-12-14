@@ -67,13 +67,10 @@ function decodePayloadSummary (type: MsgType, payload: Uint8Array): unknown {
 
   if (type === MsgType.COMMAND_EXEC && payload.length >= 16) {
     const dv = new DataView(payload.buffer, payload.byteOffset, payload.byteLength)
-    const cmdLen = dv.getUint32(12, true)
-    const cmd = new TextDecoder().decode(payload.subarray(16, 16 + cmdLen))
     return {
       timeoutMs: dv.getUint32(0, true),
       maxStdout: dv.getUint32(4, true),
       maxStderr: dv.getUint32(8, true),
-      command: cmd.length > 200 ? `${cmd.slice(0, 200)}…` : cmd,
     }
   }
 
@@ -116,7 +113,7 @@ export function logUsbProtocolFrame (direction: 'TX' | 'RX', frame: Pick<Frame, 
   if (frame.flags) console.log('flags:', frame.flags)
   console.log('payloadLength:', frame.payload.length)
   if (summary !== undefined) console.log('payload:', summary)
-  if (frame.payload.length > 0 && frame.payload.length <= MAX_HEX_BYTES && summary && !('hex' in (summary as object))) {
+  if (type !== MsgType.COMMAND_EXEC && type !== MsgType.COMMAND_RESULT && frame.payload.length > 0 && frame.payload.length <= MAX_HEX_BYTES && summary && !('hex' in (summary as object))) {
     console.log('raw:', hexPreview(frame.payload))
   }
   console.groupEnd()

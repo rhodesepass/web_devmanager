@@ -21,16 +21,19 @@
 </template>
 
 <script lang="ts" setup>
-  const quickItems = [
+  import { computed } from 'vue'
+  import { supportsDeviceRoute } from '@/composables/useDevice'
+
+  const quickItems = computed(() => [
     { path: '/files', icon: 'mdi-folder', title: '文件' },
     { path: '/materials', icon: 'mdi-play-box-multiple', title: '素材' },
     { path: '/apps', icon: 'mdi-apps', title: '应用' },
     { path: '/apps/share', icon: 'mdi-storefront-outline', title: '应用库' },
     { path: '/dispimg', icon: 'mdi-image-multiple', title: '扩列图' },
     { path: '/terminal', icon: 'mdi-console', title: '终端' },
-    { path: '/flash', icon: 'mdi-chip', title: '烧录' },
+    { path: '/flash', icon: 'mdi-chip', title: 'F1C 烧录' },
     { path: '/repro', icon: 'mdi-clipboard-check-outline', title: '复刻向导' },
-  ]
+  ].filter(item => supportsDeviceRoute(item.path)))
 </script>
 
 <style scoped>

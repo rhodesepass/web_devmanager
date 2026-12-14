@@ -22,7 +22,7 @@ function addIntroClip (p: ReturnType<typeof createProject>, durationUs: number):
 }
 
 describe('buildEpconfig', () => {
-  it('overlay=none 的最小配置（transition_in 默认 fade 500ms）', () => {
+  it('overlay=none 的最小配置（transition_in 默认 fade 300ms）', () => {
     const p = createProject()
     p.name = '测试'
     const config = JSON.parse(buildEpconfig(p, { uuid: 'u-1', hasIcon: true }))
@@ -34,7 +34,7 @@ describe('buildEpconfig', () => {
       screen: '360x640',
       icon: 'icon.png',
       loop: { file: 'loop.mp4' },
-      transition_in: { type: 'fade', options: { duration: 500_000, background_color: '#000000' } },
+      transition_in: { type: 'fade', options: { duration: 300_000, background_color: '#000000' } },
       overlay: { type: 'none' },
     })
   })

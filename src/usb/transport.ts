@@ -40,24 +40,20 @@ export class UsbTransport {
     this.disconnectCb = cb
   }
 
-  async connect (vid: number, pid: number, serial?: string): Promise<void> {
+  async connect (vid: number, pid: number, serial?: string, authorized?: USBDevice): Promise<void> {
     const filters: USBDeviceFilter[] = [{ vendorId: vid, productId: pid }]
-    this.device = await navigator.usb.requestDevice({ filters })
+    const known = authorized ? [authorized] : (await navigator.usb.getDevices()).filter(d =>
+      d.vendorId === vid && d.productId === pid && /^EP-[a-f0-9]{32}$/.test(d.serialNumber ?? '')
+      && (!serial || d.serialNumber === serial))
+    this.device = known.length === 1 ? known[0]! : await navigator.usb.requestDevice({ filters })
+    if (this.device.vendorId !== vid || this.device.productId !== pid) throw new Error('USB 设备类型不匹配')
 
     if (serial && this.device.serialNumber !== serial) {
       throw new Error(`serial mismatch: expected ${serial}, got ${this.device.serialNumber}`)
     }
 
     await this.device.open()
-    // 设备端协议状态只在 USB reset/重枚举时清零。上个会话若中断在半截帧
-    // (页面刷新/传输报错),不 reset 就 claim 会永久失步:设备把新请求的
-    // 字节当成旧帧 payload 吃掉,所有请求无响应,表现为"卡死"。
-    try {
-      await this.device.reset()
-    } catch {
-      // 少数平台/权限下 reset 不可用,尽力而为
-    }
-    await this.device.selectConfiguration(1)
+    if (this.device.configuration?.configurationValue !== 1) await this.device.selectConfiguration(1)
     await this.device.claimInterface(0)
 
     const iface = this.device.configuration?.interfaces[0]
@@ -85,8 +81,11 @@ export class UsbTransport {
     navigator.usb.removeEventListener('disconnect', this.onUsbDisconnect)
     try {
       if (this.device?.opened) {
-        await this.device.releaseInterface(0)
-        await this.device.close()
+        try {
+          await this.device.releaseInterface(0)
+        } finally {
+          await this.device.close()
+        }
       }
     } catch {
       // ignore close errors
@@ -219,7 +218,7 @@ export class UsbTransport {
     while (offset < bulkEnd) {
       const chunk = data.slice(offset, Math.min(offset + USB_REQUEST_CHUNK, bulkEnd))
       const result = await this.withTimeout(this.device.transferOut(this.epOut, chunk), 'write')
-      if (result.status !== 'ok') {
+      if (result.status !== 'ok' || result.bytesWritten <= 0) {
         throw new Error(`USB write failed: ${result.status}`)
       }
       offset += result.bytesWritten

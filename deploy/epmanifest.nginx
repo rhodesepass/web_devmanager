@@ -1,0 +1,24 @@
+server {
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    http2 on;
+    server_name epmanifest.iccmc.cc;
+    ssl_certificate /etc/letsencrypt/live/pxy.iccmc.cc/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/pxy.iccmc.cc/privkey.pem;
+
+    root /var/www/epmanifest;
+    index index.json;
+    include snippets/static-privacy.conf;
+    add_header Strict-Transport-Security "max-age=63072000" always;
+    add_header Access-Control-Allow-Origin "*" always;
+    add_header Cross-Origin-Resource-Policy cross-origin always;
+    add_header Access-Control-Allow-Methods "GET, HEAD, OPTIONS" always;
+    add_header Access-Control-Allow-Headers "Origin, Content-Type, Accept, Range, If-None-Match, If-Modified-Since" always;
+    add_header Access-Control-Expose-Headers "Content-Length, Content-Range, ETag, Last-Modified" always;
+    add_header Access-Control-Max-Age 86400 always;
+    add_header Cache-Control no-cache;
+    location / {
+        if ($request_method = OPTIONS) { return 204; }
+        try_files $uri $uri/ =404;
+    }
+}

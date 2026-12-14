@@ -1,0 +1,31 @@
+server {
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    http2 on;
+    server_name epnext.iccmc.cc;
+    ssl_certificate /etc/letsencrypt/live/pxy.iccmc.cc/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/pxy.iccmc.cc/privkey.pem;
+    root /var/www/epnext;
+    index index.html;
+    gzip_static on;
+    include snippets/static-privacy.conf;
+    include snippets/epman-headers.conf;
+    add_header Referrer-Policy "no-referrer" always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header Permissions-Policy "usb=(self), bluetooth=(), camera=(), microphone=()" always;
+
+    location /assets/ {
+        expires 365d;
+        try_files $uri =404;
+    }
+    location /ffmpeg/ {
+        expires 1d;
+        try_files $uri =404;
+    }
+    location = /index.html {
+        expires -1;
+    }
+    location / {
+        try_files $uri $uri/ /index.html;
+    }
+}

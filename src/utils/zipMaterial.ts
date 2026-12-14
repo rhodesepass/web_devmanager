@@ -46,15 +46,17 @@ export async function extractMaterialFromZip (blob: Blob): Promise<ExtractedMate
     throw new Error('zip 中包含多个 epconfig.json，请只打包一个素材')
   }
 
+  const prefix = epconfigEntries[0]![0].slice(0, -'epconfig.json'.length)
   const flattened = new Map<string, JSZip.JSZipObject>()
 
   for (const [raw, entry] of Object.entries(zip.files)) {
     if (entry.dir) {
       continue
     }
-    const name = flattenZipPath(raw)
-    if (!name) {
-      continue
+    if (!raw.startsWith(prefix)) throw new Error('素材文件不在同一目录')
+    const name = raw.slice(prefix.length)
+    if (entry.unsafeOriginalName !== raw || name.includes('\\') || name.split('/').some(v => !v || v==='.' || v==='..') || flattened.has(name)) {
+      throw new Error('ZIP 包含无效路径或重名文件')
     }
     flattened.set(name, entry)
   }

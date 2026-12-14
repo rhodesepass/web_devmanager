@@ -66,6 +66,7 @@
 
           <v-btn
             color="error"
+            aria-label="删除素材"
             :disabled="disabled"
             icon="mdi-delete"
             size="small"

@@ -126,12 +126,11 @@
           <v-btn
             block
             color="primary"
-            :loading="androidDownloadLoading"
-            prepend-icon="mdi-download"
+            href="/app"
+            prepend-icon="mdi-cellphone"
             variant="tonal"
-            @click="downloadAndroidManager"
           >
-            下载 ePass 管理器 App
+            查看 Next 手机管理器
           </v-btn>
         </template>
 
@@ -229,11 +228,10 @@
 </template>
 
 <script lang="ts" setup>
-import { computed, ref } from 'vue'
+import { computed } from 'vue'
 import { useNotifications } from '@/composables/useNotifications'
 import { linuxUdevRulesText } from '@/config/linux-udev'
 import { siteLinks } from '@/config/site'
-import { fetchAndroidManagerVersion } from '@/utils/androidManager'
 import type { PlatformNoticeKind } from '@/utils/browser'
 
 const props = defineProps<{
@@ -247,25 +245,12 @@ const emit = defineEmits<{
 }>()
 
 const { notify } = useNotifications()
-const androidDownloadLoading = ref(false)
-const pageUrl = typeof location === 'undefined' ? '' : location.href
+const pageUrl = typeof location === 'undefined' ? '' : location.origin + location.pathname
 
 // public/install_driver.ps1 与驱动 zip 都随本站部署;包一层 powershell -c 便于直接粘进 Win+R
-const windowsOneLiner = 'powershell -ExecutionPolicy ByPass -c "irm https://epm.iccmc.cc/install_driver.ps1 | iex"'
+const windowsOneLiner = 'powershell -ExecutionPolicy ByPass -c "irm https://epnext.iccmc.cc/install_driver.ps1 | iex"'
 
-async function downloadAndroidManager () {
-  if (androidDownloadLoading.value) return
-  androidDownloadLoading.value = true
-  try {
-    const info = await fetchAndroidManagerVersion()
-    window.open(info.apkUrl, '_blank', 'noopener,noreferrer')
-  } catch (e) {
-    const msg = e instanceof Error ? e.message : String(e)
-    notify(`下载失败: ${msg}`, 'error')
-  } finally {
-    androidDownloadLoading.value = false
-  }
-}
+
 
 const meta = computed(() => {
   switch (props.kind) {

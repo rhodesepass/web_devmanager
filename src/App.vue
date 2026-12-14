@@ -1,102 +1,72 @@
 <template>
   <v-app>
+    <v-app-bar v-if="shell" class="topbar" flat height="58">
+      <v-app-bar-nav-icon v-if="mobile" aria-label="导航菜单" @click="drawer = !drawer" />
+
+      <div class="crumb">
+        <span class="eyebrow">EPASS &nbsp; / &nbsp; MANAGER</span>
+        <span class="crumb-label">{{ pageTitle }}</span>
+      </div>
+
+      <v-spacer />
+      <button aria-label="连接帮助" class="bar-button" title="连接帮助" @click="open()"><v-icon>mdi-help-circle-outline</v-icon></button>
+
+      <button aria-label="切换主题" class="bar-button" title="切换主题" @click="toggleTheme">
+        <v-icon>{{ dark ? 'mdi-white-balance-sunny' : 'mdi-weather-night' }}</v-icon>
+      </button>
+
+      <button class="link-state" :disabled="locked || connecting || !isSupported" @click="toggle">
+        <i :class="{ online: connected }" />{{ connected ? '断开 USB' : connecting ? '连接中' : '连接 USB' }}
+      </button>
+    </v-app-bar>
+
     <v-navigation-drawer
-      v-if="!isEmbed && !isFullscreen"
-      border="end"
-      class="app-rail"
-      color="surface"
-      permanent
-      rail
+      v-if="shell"
+      v-model="drawer"
+      class="sidebar"
+      :order="-1"
+      :permanent="!mobile"
+      :temporary="mobile"
+      width="222"
     >
       <template #prepend>
-        <div class="d-flex justify-center py-4">
-          <v-img height="36" :src="logo" width="36" />
-        </div>
+        <router-link class="brand" to="/"><img alt="ePass Next" :src="silk"><span>设备管理器</span></router-link>
       </template>
 
-      <v-list class="px-2" density="compact" nav>
-        <v-tooltip
-          v-for="item in navItems"
-          :key="item.path"
-          location="end"
-          :text="item.title"
+      <nav v-for="section in sections" :key="section.title">
+        <div class="nav-caption">{{ section.title }}</div>
+
+        <router-link
+          v-for="[path, icon, label] in section.items"
+          :key="path"
+          class="nav-row"
+          :class="{ current:path==='/docs' && route.path.startsWith('/docs/') }"
+          :to="path"
+          @click="mobile && (drawer = false)"
         >
-          <template #activator="{ props: tooltipProps }">
-            <v-list-item
-              v-bind="tooltipProps"
-              class="mb-1"
-              :disabled="transferLocked"
-              :prepend-icon="item.icon"
-              rounded="lg"
-              :to="transferLocked ? undefined : item.path"
-              :value="item.path"
-            />
-          </template>
-        </v-tooltip>
-      </v-list>
+          <v-icon size="21">mdi-{{ icon }}</v-icon>{{ label }}
+        </router-link>
+      </nav>
 
       <template #append>
-        <div class="d-flex flex-column align-center ga-2 pb-4">
-          <v-tooltip
-            location="end"
-            :text="connectionTooltip"
-          >
-            <template #activator="{ props: tooltipProps }">
-              <v-btn
-                v-bind="tooltipProps"
-                :color="connected ? 'success' : 'primary'"
-                :disabled="transferLocked || !isSupported"
-                :icon="connected ? 'mdi-link-off' : 'mdi-usb-port'"
-                :loading="connecting"
-                size="small"
-                variant="tonal"
-                @click="onToggleConnection"
-              />
-            </template>
-          </v-tooltip>
-
-          <v-tooltip
-            location="end"
-            :text="isDark ? '切换到亮色主题' : '切换到暗色主题'"
-          >
-            <template #activator="{ props: tooltipProps }">
-              <v-btn
-                v-bind="tooltipProps"
-                :icon="isDark ? 'mdi-white-balance-sunny' : 'mdi-weather-night'"
-                size="small"
-                variant="text"
-                @click="onToggleTheme"
-              />
-            </template>
-          </v-tooltip>
-        </div>
+        <div class="rail-end"><span class="eyebrow">WEBUSB</span><span>{{ connected ? '已连接' : '未连接' }}</span></div>
       </template>
     </v-navigation-drawer>
 
     <v-main scrollable>
-      <v-container
-        class="page-container pa-6"
-        :class="{ 'page-container--embed': isEmbed, 'page-container--fullscreen': isFullscreen }"
-        fluid
-      >
+      <v-container class="workspace" :class="{ edge: !shell }" fluid>
         <router-view />
       </v-container>
     </v-main>
 
     <TransferLockOverlay />
-
-    <PlatformNoticeDialog
-      v-model="showPlatformNotice"
-      :kind="platformNoticeKind"
-      @dismiss="dismissPlatformNotice"
-    />
+    <PlatformNoticeDialog v-model="notice" :kind="kind" @dismiss="dismiss" />
 
     <v-snackbar-queue
       v-model="notifications"
       closable
       location="bottom"
-      :timeout="4000"
-      variant="elevated"
+      :timeout="4500"
       :z-index="2500"
     />
   </v-app>
@@ -104,113 +74,49 @@
 
 <script lang="ts" setup>
   import { computed, ref, watchEffect } from 'vue'
-  import { useRoute } from 'vue-router'
-  import { useTheme } from 'vuetify'
-  import logo from '@/assets/logo.png'
+  import { useRoute, useRouter } from 'vue-router'
+  import { useDisplay, useTheme } from 'vuetify'
+  import silk from '@/assets/epass-next.png'
   import PlatformNoticeDialog from '@/components/PlatformNoticeDialog.vue'
   import TransferLockOverlay from '@/components/TransferLockOverlay.vue'
+  import { supportsDeviceRoute, useDevice } from '@/composables/useDevice'
   import { useEmbedMode } from '@/composables/useEmbedMode'
   import { useNotifications } from '@/composables/useNotifications'
   import { usePlatformNotice } from '@/composables/usePlatformNotice'
   import { useTransferLock } from '@/composables/useTransferLock'
-  import { useUsb } from '@/composables/useUsb'
+  import { groups } from '@/config/navigation'
   import { THEME_STORAGE_KEY } from '@/plugins/vuetify'
+  import '@/styles/manager.css'
 
   const { notifications } = useNotifications()
-  const { connected, isSupported, connect, disconnect } = useUsb()
+  const { connected, isSupported, connecting, connect, disconnect } = useDevice()
   const { isEmbed } = useEmbedMode()
   const route = useRoute()
-  const isFullscreen = computed(() => route.meta.fullscreen === true)
-  const { active: transferLocked } = useTransferLock()
-  const {
-    show: showPlatformNotice,
-    kind: platformNoticeKind,
-    dismiss: dismissPlatformNotice,
-  } = usePlatformNotice(isEmbed.value)
-
-  const connecting = ref(false)
-
+  const router = useRouter()
+  const shell = computed(() => !isEmbed.value && !route.meta.fullscreen)
+  const { active: locked } = useTransferLock()
+  const { show: notice, kind, dismiss, open } = usePlatformNotice(true)
+  const { smAndDown: mobile } = useDisplay()
+  const drawer = ref(!mobile.value)
   const theme = useTheme()
-  const isDark = computed(() => theme.global.current.value.dark)
+  const dark = computed(() => theme.global.current.value.dark)
+  const sections = computed(() => groups.map(group => ({
+    title: group.title,
+    items: group.items.filter(([path]) => supportsDeviceRoute(path)),
+  })).filter(g => g.items.length))
+  const pageTitle = computed(() => groups.flatMap(g => [...g.items]).find(([path]) => path === route.path)?.[2] || (route.path.startsWith('/docs/') ? '使用文档' : '设备配对'))
 
-  // 两套设计系统的 tokens 与覆盖层按 html 上的类隔离：
-  // 暗色 Sable Ops → html.sable-dark；亮色 Lone Trail → html.lt-light
   watchEffect(() => {
-    document.documentElement.classList.toggle('sable-dark', isDark.value)
-    document.documentElement.classList.toggle('lt-light', !isDark.value)
+    document.documentElement.classList.toggle('sable-dark', dark.value)
+    document.documentElement.classList.toggle('lt-light', !dark.value)
+    if (!locked.value && !supportsDeviceRoute(route.path)) void router.replace('/')
   })
-
-  function onToggleTheme () {
-    const next = isDark.value ? 'light' : 'dark'
+  function toggleTheme () {
+    const next = dark.value ? 'light' : 'dark'
     theme.change(next)
     localStorage.setItem(THEME_STORAGE_KEY, next)
   }
-
-  const connectionTooltip = computed(() => {
-    if (!isSupported.value) {
-      return '当前浏览器不支持 WebUSB'
-    }
-    if (transferLocked.value) {
-      return '传输进行中，请稍候'
-    }
-    return connected.value ? '断开连接' : '连接设备'
-  })
-
-  async function onToggleConnection () {
-    if (transferLocked.value || !isSupported.value) {
-      return
-    }
-    if (connected.value) {
-      await disconnect()
-      return
-    }
-    connecting.value = true
-    try {
-      await connect()
-    } finally {
-      connecting.value = false
-    }
+  async function toggle () {
+    await (connected.value ? disconnect() : connect().catch(() => {}))
   }
-
-  const navItems = [
-    { path: '/', icon: 'mdi-usb', title: '连接' },
-    { path: '/files', icon: 'mdi-folder', title: '文件' },
-    { path: '/materials', icon: 'mdi-play-box-multiple', title: '素材' },
-    { path: '/materials/share', icon: 'mdi-earth', title: '素材库' },
-    { path: '/editor', icon: 'mdi-movie-edit-outline', title: '素材编辑' },
-    { path: '/apps', icon: 'mdi-apps', title: '应用' },
-    { path: '/apps/share', icon: 'mdi-storefront-outline', title: '应用库' },
-    { path: '/dispimg', icon: 'mdi-image-multiple', title: '扩列图' },
-    { path: '/terminal', icon: 'mdi-console', title: '终端' },
-    { path: '/flash', icon: 'mdi-chip', title: '烧录' },
-    { path: '/repro', icon: 'mdi-clipboard-check-outline', title: '复刻向导' },
-  ]
 </script>
-
-<style>
-/* 导轨很窄，高度不足时隐藏滚动条（仍可滚轮滚动） */
-.app-rail .v-navigation-drawer__content {
-  scrollbar-width: none;
-}
-
-.app-rail .v-navigation-drawer__content::-webkit-scrollbar {
-  display: none;
-}
-</style>
-
-<style scoped>
-.page-container {
-  max-width: 1280px;
-}
-
-.page-container--embed {
-  max-width: none;
-  padding: 12px !important;
-}
-
-.page-container--fullscreen {
-  max-width: none;
-  padding: 0 !important;
-  height: 100%;
-}
-</style>

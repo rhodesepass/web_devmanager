@@ -23,6 +23,7 @@ import {
 import { createEffectInstance } from '@/editor-core/effects'
 import { defaultTransform, sampleClip, upsertKeyframe } from '@/editor-core/interpolate'
 import {
+  CANVAS_720,
   clipEndUs,
   createClip,
   createClipTrack,
@@ -57,7 +58,7 @@ export interface AssetMedia {
   image?: HTMLImageElement
 }
 
-const project = ref<Project>(createProject())
+const project = ref<Project>(createProject(CANVAS_720))
 const activeSegmentId = ref<SegmentId>('loop')
 const selectedClipId = ref<string | null>(null)
 const restoring = ref(false)
@@ -269,7 +270,7 @@ export function useEditorProject () {
     for (const clipId of videoByClip.keys()) {
       disposeClipVideo(clipId)
     }
-    project.value = createProject()
+    project.value = createProject(CANVAS_720)
     activeSegmentId.value = 'loop'
     selectedClipId.value = null
     await clearEditorDb().catch(() => {})

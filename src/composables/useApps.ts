@@ -1,4 +1,4 @@
-import type { UsbResponderClient } from '@/usb'
+import type { DeviceClient } from '@/device/types'
 import { computed, effectScope, ref, watch } from 'vue'
 import {
   APP_STORAGES,
@@ -54,7 +54,7 @@ const transferProgress = ref<TransferProgress | null>(null)
 let iconLoadGeneration = 0
 
 /** 当前缓存对应哪个 client 实例；与 client.value 不一致即视为缓存失效 */
-let cachedClient: UsbResponderClient | null = null
+let cachedClient: DeviceClient | null = null
 
 const storageOptions = computed(() => {
   const opts = [APP_STORAGES.nand]
@@ -69,12 +69,12 @@ function invalidate () {
 }
 
 export function useApps () {
-  async function reloadAppsOnDevice () {
-    if (!client.value) {
+  async function reloadAppsOnDevice (target = client.value) {
+    if (!target || client.value !== target) {
       return
     }
     try {
-      const result = await client.value.commandExec('epassctl app reload_list')
+      const result = await target.commandExec('epassctl app reload_list')
       if (result.exitCode !== 0) {
         const err = new TextDecoder().decode(result.stderr).trim()
         notify(
@@ -284,8 +284,14 @@ export function useApps () {
     storage: AppStorage,
     options: { skipReload?: boolean, overwrite?: boolean } = {},
   ) {
-    if (!client.value) {
+    const target = client.value
+    if (!target) {
       return
+    }
+    function assertCurrentDevice () {
+      if (client.value !== target) {
+        throw new Error('设备连接已变化，已停止应用安装')
+      }
     }
     transferring.value = true
     transferProgress.value = { fileName: '解压 zip…', bytes: 0, total: 1, isUpload: true }
@@ -294,6 +300,7 @@ export function useApps () {
 
     try {
       const extracted = await extractAppFromZip(file)
+      assertCurrentDevice()
       const existing = findExistingApp(extracted.uuid)
       if (existing && !options.overwrite) {
         const label = APP_STORAGES[existing.storage].displayLabel
@@ -310,23 +317,28 @@ export function useApps () {
       // zip 已完整解出、校验通过,此后再删旧目录,失败也不至于两头都没有
       if (existing) {
         const netBytes = Math.max(0, totalBytes - existing.info.totalBytes)
-        await assertStorageCapacity(client.value, targetStorage, netBytes)
+        await assertStorageCapacity(target, targetStorage, netBytes)
+        assertCurrentDevice()
         transferProgress.value = { fileName: '删除旧版本…', bytes: 0, total: totalBytes, isUpload: true }
         transferLock.update('删除旧版本…', 0, totalBytes)
-        await client.value.fileDelete(appDirPath(existing.storage, existing.dirName))
+        await target.fileDelete(appDirPath(existing.storage, existing.dirName))
+        assertCurrentDevice()
         removeCachedAppIcon(existing.info.uuid)
       } else {
-        await assertStorageCapacity(client.value, targetStorage, totalBytes)
+        await assertStorageCapacity(target, targetStorage, totalBytes)
+        assertCurrentDevice()
       }
 
       let sent = 0
 
-      await client.value.dirMkdir(dirPath, true)
+      await target.dirMkdir(dirPath, true)
+      assertCurrentDevice()
 
       for (const item of extracted.files) {
+        assertCurrentDevice()
         const remotePath = `${dirPath}/${item.name}`
         const uploadFile = bytesToFile(item.data, item.name)
-        await client.value.filePut(uploadFile, remotePath, (current, _total) => {
+        await target.filePut(uploadFile, remotePath, (current, _total) => {
           const bytes = sent + current
           transferProgress.value = {
             fileName: item.name,
@@ -336,11 +348,13 @@ export function useApps () {
           }
           transferLock.update(item.name, bytes, totalBytes)
         })
+        assertCurrentDevice()
         sent += item.data.byteLength
       }
 
       if (!options.skipReload) {
-        await reloadAppsOnDevice()
+        await reloadAppsOnDevice(target)
+        assertCurrentDevice()
       }
       notify(
         existing
@@ -366,6 +380,7 @@ export function useApps () {
     // refresh 要逐个重读设备上所有 App 的元数据，放在锁里会让"已上传"提示弹出后
     // 遮罩仍停在 100% 不动，看着像卡死
     if (needRefresh) {
+      assertCurrentDevice()
       await refresh()
     }
   }

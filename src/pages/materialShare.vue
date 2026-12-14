@@ -219,7 +219,7 @@
       <v-row v-else-if="filteredAssets.length > 0">
         <v-col
           v-for="asset in filteredAssets"
-          :key="asset.uuid"
+          :key="asset.uuid + ':' + asset.zip"
           cols="6"
           lg="2"
           md="3"
@@ -260,7 +260,7 @@
           <v-row class="material-grid-row" dense>
             <v-col
               v-for="asset in row.assets"
-              :key="asset.uuid"
+              :key="asset.uuid + ':' + asset.zip"
               cols="6"
               lg="2"
               md="3"

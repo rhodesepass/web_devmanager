@@ -35,6 +35,16 @@ export class UsbResponderClient {
     return decodeKv(frame.payload)
   }
 
+  async exchange (type: MsgType, text: string): Promise<string> {
+    return this.mutex.runExclusive(() => this.exchangeImpl(type,text))
+  }
+
+  private async exchangeImpl (type: MsgType, text: string) {
+    const id = await this.transport.sendFrame(type, new TextEncoder().encode(text))
+    const frame = await this.recvResponse(id, type)
+    return new TextDecoder('utf-8', { fatal: true }).decode(frame.payload)
+  }
+
   async fileList (path: string): Promise<{ files: string[]; dirs: string[] }> {
     return this.mutex.runExclusive(async () => {
       const kv = await this.requestKv(MsgType.FILE_LIST, encodeKv([['path', path]]))
@@ -57,14 +67,16 @@ export class UsbResponderClient {
     file: File,
     remotePath: string,
     onProgress?: (sent: number, total: number) => void,
+    batch?: string,
   ): Promise<void> {
-    return this.mutex.runExclusive(() => this.filePutImpl(file, remotePath, onProgress))
+    return this.mutex.runExclusive(() => this.filePutImpl(file, remotePath, onProgress, batch))
   }
 
   private async filePutImpl (
     file: File,
     remotePath: string,
     onProgress?: (sent: number, total: number) => void,
+    batch?: string,
   ): Promise<void> {
     const parent = parentDir(remotePath)
     if (parent) {
@@ -78,9 +90,13 @@ export class UsbResponderClient {
     await this.transport.sendFrame(MsgType.FILE_PUT_BEGIN, beginPayload, rid)
     await this.expectKv(rid)
 
-    // FILE_PUT_CHUNK
+    let lease = Date.now()
     let offset = 0
     while (offset < file.size) {
+      if (batch && Date.now() - lease >= 4000) {
+        await this.exchangeImpl(MsgType.OPERATOR_MANAGE, JSON.stringify({ action:'keep', batch }))
+        lease = Date.now()
+      }
       const slice = file.slice(offset, offset + DEFAULT_FILE_CHUNK)
       const bytes = new Uint8Array(await slice.arrayBuffer())
       const chunk = new Uint8Array(4 + bytes.length)

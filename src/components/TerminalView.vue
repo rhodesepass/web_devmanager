@@ -50,11 +50,11 @@
 <script lang="ts" setup>
 import { nextTick, ref, toRef } from 'vue'
 import type { VTextField } from 'vuetify/components'
-import type { UsbResponderClient } from '@/usb'
+import type { DeviceClient } from '@/device/types'
 import { useTerminal } from '@/composables/useTerminal'
 import TerminalOutput from './TerminalOutput.vue'
 
-const props = defineProps<{ client: UsbResponderClient | null }>()
+const props = defineProps<{ client: DeviceClient | null }>()
 
 const { commandInput, lines, executing, execute, onKeydown, clear } = useTerminal(
   toRef(props, 'client'),

@@ -1,20 +1,24 @@
 import type { ClaimedDfuInterface } from './dfu'
+import type { RenderedLogo } from './logo'
 import type { FlashEvent, FlashFiles, FlashSelection, FlashTarget } from './types'
 import type { OpenedUsb } from './usbFlash'
 import { DFU_PRODUCT_ID, DFU_VENDOR_ID } from './constants'
-import { FLASH_FLAG_NAND_SCRUB, FLASH_FLAG_WIPE_USERDATA } from './types'
 import { DDR_PAYLOAD } from './ddrPayload'
 import {
-  DfuClient,
   detachDfuDevice,
+  DfuClient,
   downloadDfuImage,
   findAndClaimDfuAlt,
   listDfuAlts,
   releaseDfuInterface,
+  uploadDfuImage,
 } from './dfu'
 import { F1c100sChip } from './f1c100s'
 import { FelClient, recoverFelClient } from './fel'
+import { DTBS_SLOT_SIZE, Fit, NAND_PAGE, parseBootEnv, scanLogos, screenResolution } from './fit'
+import { renderLogo } from './logo'
 import { SpiNand } from './spiNand'
+import { FLASH_FLAG_NAND_SCRUB, FLASH_FLAG_WIPE_USERDATA } from './types'
 import {
   awaitDfuAuthorized,
   closeUsb,
@@ -46,20 +50,19 @@ function buildBootEnv (rev: string, screen: string): Uint8Array {
 /**
  * 构造 flash.py 里 make_bootinfo 写的 .bootinfo.txt（Mostima_ 信箱 header）：
  *   0x00 magic "Mostima_" / 0x08 boot_type / 0x09 flags / 0x0a 2B padding
- *   0x0c u32 LE env 长度（含结尾 NUL）/ 0x10 env 文本
+ *   0x0c u32 LE payload 长度（含结尾 NUL）/ 0x10 payload（env 文本）
  */
 function buildBootInfo (
-  selection: FlashSelection,
+  payload: Uint8Array,
   bootType: number,
   flags: number,
 ): Uint8Array {
-  const env = buildBootEnv(selection.rev, selection.screen)
-  const out = new Uint8Array(8 + 4 + 4 + env.length)
+  const out = new Uint8Array(8 + 4 + 4 + payload.length)
   out.set(new TextEncoder().encode('Mostima_'), 0)
   out[8] = bootType
   out[9] = flags & 0xff
-  new DataView(out.buffer).setUint32(12, env.length, true)
-  out.set(env, 16)
+  new DataView(out.buffer).setUint32(12, payload.length, true)
+  out.set(payload, 16)
   return out
 }
 
@@ -395,7 +398,11 @@ async function runFelStageNewBody (
   const bootType = target === 'nand' ? 0x01 : 0x02
   // SD 流程只认 WIPE_USERDATA，scrub 是 NAND 专用（对齐 flash.py 的 flash_sd）
   const effectiveFlags = target === 'nand' ? flags : (flags & FLASH_FLAG_WIPE_USERDATA)
-  await fel.write(DRAM_BOOTINFO_ADDR, buildBootInfo(selection, bootType, effectiveFlags))
+  await fel.write(DRAM_BOOTINFO_ADDR, buildBootInfo(
+    buildBootEnv(selection.rev, selection.screen),
+    bootType,
+    effectiveFlags,
+  ))
   onEvent({
     type: 'log',
     message: `引导目标：${target === 'nand' ? 'NAND(系统盘)' : 'SD(数据盘)'}，`
@@ -418,19 +425,16 @@ async function runFelStageNewBody (
 const FEL_STAGE_ATTEMPTS = 3
 
 /**
- * 新方法 FEL 阶段：DDR 初始化 -> 写引导信息 -> 载入并执行 u-boot。
- * 必须在用户手势内同步调用（会弹 FEL 授权窗）。返回后设备会自行进入 DFU。
+ * FEL 阶段公共壳：授权 -> 跑 body -> 出错时 USB 端口复位后从头重试。
+ * 必须在用户手势内同步调用（会弹 FEL 授权窗）。
  *
  * 首次进入 FEL 后第一笔大块 transferOut 偶发出错，而设备本身仍留在
  * FEL 模式——USB 端口复位（recoverFelClient）后从头重跑一遍即可恢复，
  * 故整个阶段自动重试（等价于用户手点第二次）。
  */
-export async function runFlashFelStageNew (
-  selection: FlashSelection,
-  target: FlashTarget,
-  flags: number,
-  files: Pick<FlashFiles, 'felboot'>,
+async function runFelWithRetry (
   onEvent: FlashEventHandler,
+  body: (opened: OpenedUsb) => Promise<void>,
 ): Promise<void> {
   onEvent({ type: 'log', message: '正在请求 FEL 设备授权...' })
   let opened: OpenedUsb
@@ -444,7 +448,7 @@ export async function runFlashFelStageNew (
   try {
     for (let attempt = 1; ; attempt++) {
       try {
-        await runFelStageNewBody(opened, selection, target, flags, files, onEvent)
+        await body(opened)
         break
       } catch (error: unknown) {
         const msg = error instanceof Error ? error.message : String(error)
@@ -462,6 +466,21 @@ export async function runFlashFelStageNew (
   } finally {
     await closeUsb(opened)
   }
+}
+
+/**
+ * 新方法 FEL 阶段：DDR 初始化 -> 写引导信息 -> 载入并执行 u-boot。
+ * 必须在用户手势内同步调用（会弹 FEL 授权窗）。返回后设备会自行进入 DFU。
+ */
+export async function runFlashFelStageNew (
+  selection: FlashSelection,
+  target: FlashTarget,
+  flags: number,
+  files: Pick<FlashFiles, 'felboot'>,
+  onEvent: FlashEventHandler,
+): Promise<void> {
+  await runFelWithRetry(onEvent, opened =>
+    runFelStageNewBody(opened, selection, target, flags, files, onEvent))
 
   onEvent({
     type: 'log',
@@ -519,6 +538,211 @@ export async function runFlashDfuStageNew (
       onEvent({ type: 'step', title: '通知设备退出 DFU' })
       await detachDfuDevice(opened.device, lastInterface, 1000, log)
     }
+  } finally {
+    await closeUsb(opened, false)
+  }
+
+  onEvent({ type: 'done' })
+}
+
+// ===========================================================================
+// 开机 Logo 更换（移植自 buildroot 的 splashtool.py）
+//
+// FEL 阶段与新烧录方法一致，只是信箱 boot type = 3（splashflash）：该模式下
+// u-boot 不擦任何东西，只暴露 dtbs / bootenv 两个 DFU alt，内核和 rootfs 碰不到。
+// DFU 阶段把 dtbs slot（1MiB FIT）读回来，原地替换设备实际使用的那个分辨率的
+// logo-* 节点，再写回去 —— 设备上的 DTB 版本不会被换掉。
+// ===========================================================================
+
+/** Mostima_ 信箱的 boot type：3 = 只刷 splash（见 buildroot epass README） */
+const BOOT_TYPE_SPLASH = 0x03
+const SPLASH_ALT_DTBS = 'dtbs'
+const SPLASH_ALT_BOOTENV = 'bootenv'
+
+/**
+ * splash 版 FEL 阶段。与 runFlashFelStageNew 的差别只有信箱内容：
+ * boot type 3，splashflash 不读 env payload，给个空的占位就行。
+ */
+export async function runSplashFelStage (
+  files: Pick<FlashFiles, 'felboot'>,
+  onEvent: FlashEventHandler,
+): Promise<void> {
+  await runFelWithRetry(onEvent, async opened => {
+    const fel = new FelClient(opened)
+    let version
+    try {
+      version = await fel.version()
+    } catch (error: unknown) {
+      const msg = error instanceof Error ? error.message : String(error)
+      throw new Error(`FEL 探测失败：${msg}（请确认设备已进入 FEL 模式）`, { cause: error })
+    }
+    onEvent({
+      type: 'log',
+      message: `FEL chip id=0x${version.id.toString(16).padStart(8, '0')}`,
+    })
+
+    onEvent({ type: 'step', title: '初始化 DDR' })
+    const sizeMb = await initDdr(fel)
+    onEvent({ type: 'log', message: `DDR 初始化完成，容量 ${sizeMb}MB` })
+
+    onEvent({ type: 'step', title: '写入引导信息' })
+    await fel.write(
+      DRAM_BOOTINFO_ADDR,
+      buildBootInfo(new Uint8Array([0]), BOOT_TYPE_SPLASH, 0),
+    )
+    onEvent({ type: 'log', message: '引导模式：仅更换开机 Logo（不触碰内核与用户数据）' })
+
+    onEvent({ type: 'step', title: '载入 U-Boot 到内存' })
+    await felWriteWithProgress(fel, DRAM_UBOOT_ADDR, files.felboot, onEvent)
+
+    onEvent({ type: 'step', title: '执行 U-Boot' })
+    await fel.exec(DRAM_UBOOT_ADDR)
+  })
+
+  onEvent({
+    type: 'log',
+    message: '设备正在启动 U-Boot 并进入 DFU 模式，请点击「继续写入」按钮以授权 DFU 设备并继续。',
+  })
+}
+
+/** splash 装不进 slot 时把话说明白 —— 光报个字节数没人知道该改什么 */
+function splashTooBigMessage (
+  newTotal: number,
+  logo: RenderedLogo,
+  node: string,
+  budget: number,
+): string {
+  const ratio = logo.gz.length / logo.raw.length * 100
+  const lines = [
+    `新 FIT ${newTotal} 字节，装不进 ${DTBS_SLOT_SIZE} 字节的 dtbs slot`
+    + `（超出 ${newTotal - DTBS_SLOT_SIZE} 字节）。`,
+    `${node} 压缩后 ${logo.gz.length} 字节（raw 的 ${ratio.toFixed(0)}%），`
+    + `留给全部 logo 的预算约 ${budget} 字节。`,
+    ratio > 50
+      ? '这张图基本没压动 —— 照片类图像截成 RGB565 后低位近似随机，gzip 找不到重复串。'
+      + '换成纯色块/少渐变/少纹理的图，或者把图缩小放在黑底中间（黑边几乎不占体积）。'
+      : '把画面简化一些（减少颜色数和细节）就能压下去。']
+  return lines.join('\n')
+}
+
+/**
+ * splash 版 DFU 阶段：读 bootenv 拿 screen -> 读 dtbs slot -> 从该屏 overlay 的
+ * srgn,panel-timing 推出分辨率 -> 只替换设备实际使用的 logo 节点 -> 写回 -> 退出
+ * DFU 继续启动。大小超出 slot 时在写入前就中止，设备不会被碰。
+ *
+ * 必须在用户手势内同步调用（会弹 DFU 授权窗）。
+ */
+export async function runSplashDfuStage (
+  image: CanvasImageSource & { width: number, height: number },
+  onEvent: FlashEventHandler,
+): Promise<void> {
+  const log = (message: string) => onEvent({ type: 'log', message })
+
+  onEvent({ type: 'log', message: '正在请求 DFU 设备授权...' })
+  let initial: OpenedUsb
+  try {
+    initial = await connectDfuInteractive()
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : String(error)
+    throw new DfuNotReadyError(`DFU 授权失败：${msg}（请确认设备已进入 DFU 模式）`)
+  }
+
+  let opened = initial
+  try {
+    const alts = await listDfuAlts(opened)
+    log(`DFU 共 ${alts.length} 个 alt: ${alts.map(a =>
+      `${a.alternateSetting}=${a.interfaceName ?? '<none>'}`,
+    ).join(', ')}`)
+
+    // findAndClaimDfuAlt 的兜底逻辑按 uboot/boot/rootfs 布局猜 alt 号，splash
+    // 模式布局不同，必须按名字精确匹配到才能继续 —— 匹配不到多半是 felboot
+    // 版本太老（不认识 boot type 3），走下去只会写坏别的分区。
+    const names = new Set(alts.map(a => a.interfaceName))
+    if (!names.has(SPLASH_ALT_DTBS) || !names.has(SPLASH_ALT_BOOTENV)) {
+      throw new Error(
+        `设备没有暴露 ${SPLASH_ALT_DTBS}/${SPLASH_ALT_BOOTENV} DFU alt，`
+        + '可能 FEL U-Boot 版本太老不支持只刷 splash，请改用固件清单里的最新版本',
+      )
+    }
+
+    onEvent({ type: 'step', title: '读取设备 bootenv' })
+    const envClaim = await claimDfuWithRetry(opened, SPLASH_ALT_BOOTENV, log)
+    opened = envClaim.opened
+    const envBlob = await uploadDfuImage(
+      opened.device, envClaim.claim.interfaceNumber, 2048, () => {}, log,
+    )
+    await releaseDfuInterface(opened.device, envClaim.claim)
+    const env = parseBootEnv(envBlob)
+    const screen = env.screen
+    if (!screen) {
+      throw new Error('bootenv 里没有 screen 变量，推不出设备的屏幕分辨率，请先完整刷机一次')
+    }
+    log(`设备 screen=${screen}${env.device_rev ? ` device_rev=${env.device_rev}` : ''}`)
+
+    onEvent({ type: 'step', title: '读取设备 dtbs 分区' })
+    const dtbsClaim = await claimDfuWithRetry(opened, SPLASH_ALT_DTBS, log)
+    opened = dtbsClaim.opened
+    const slot = await uploadDfuImage(
+      opened.device,
+      dtbsClaim.claim.interfaceNumber,
+      2048,
+      done => onEvent({ type: 'progress', done, total: DTBS_SLOT_SIZE }),
+      log,
+    )
+    await releaseDfuInterface(opened.device, dtbsClaim.claim)
+
+    let fit: Fit
+    try {
+      fit = new Fit(slot)
+    } catch (error: unknown) {
+      const msg = error instanceof Error ? error.message : String(error)
+      throw new Error(`设备上的 dtbs 分区不是合法 FIT（${msg}），请先完整刷机一次`, { cause: error })
+    }
+
+    const resolution = screenResolution(fit, screen)
+    if (!resolution) {
+      throw new Error(
+        `FIT 里没有 screen=${screen} 的 overlay 或它没有 srgn,panel-timing，推不出分辨率`,
+      )
+    }
+    const key = `${resolution.width}x${resolution.height}`
+    log(`屏幕分辨率 ${key}（来自 fdt-screen-${screen} 的 srgn,panel-timing）`)
+
+    const logos = scanLogos(fit)
+    const needed = logos.find(l => l.node === `logo-${key}`)
+    if (!needed) {
+      const available = logos.map(l => l.node).join(', ') || '(一个都没有)'
+      throw new Error(`FIT 里没有 logo-${key} 节点，什么都没改。FIT 里可选: ${available}`)
+    }
+
+    onEvent({ type: 'step', title: '渲染并压缩 Logo' })
+    const rendered = renderLogo(image, resolution.width, resolution.height)
+    log(`${needed.node} ${rendered.gz.length} bytes gz `
+      + `(${(rendered.gz.length / rendered.raw.length * 100).toFixed(0)}% of ${rendered.raw.length} raw)`)
+
+    fit.setProp(needed.propIndex, rendered.gz)
+    const newItb = fit.toBytes()
+    if (newItb.length > DTBS_SLOT_SIZE) {
+      const logoTotal = logos.reduce(
+        (sum, l) => sum + (l === needed ? rendered.gz.length : l.gzBytes), 0,
+      )
+      const budget = DTBS_SLOT_SIZE - (newItb.length - logoTotal)
+      throw new Error(splashTooBigMessage(newItb.length, rendered, needed.node, budget))
+    }
+    log(`新 FIT ${newItb.length} 字节（dtbs slot 用掉 ${(newItb.length / DTBS_SLOT_SIZE * 100).toFixed(0)}%）`)
+
+    // 补到整页再写：DFU 最后一包不满页时 SPI-NAND 是部分页编程，能过但没必要
+    // 冒险。0xFF 是擦除态，不会白耗 ECC。
+    const paddedLen = Math.ceil(newItb.length / NAND_PAGE) * NAND_PAGE
+    const padded = new Uint8Array(paddedLen).fill(0xff)
+    padded.set(newItb)
+
+    const writeClaim = await claimDfuWithRetry(opened, SPLASH_ALT_DTBS, log)
+    opened = writeClaim.opened
+    await dfuWriteClaimed(opened, writeClaim.claim, '写回 dtbs 分区', padded, onEvent, log)
+
+    onEvent({ type: 'step', title: '通知设备退出 DFU' })
+    await detachDfuDevice(opened.device, writeClaim.claim.interfaceNumber, 1000, log)
   } finally {
     await closeUsb(opened, false)
   }

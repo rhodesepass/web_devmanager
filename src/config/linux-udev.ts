@@ -10,4 +10,5 @@ export const linuxUdevRulesText = [
   `ACTION=="add", SUBSYSTEM=="usb", ATTRS{idVendor}=="${vidPidHex(DEFAULT_VID)}", ATTRS{idProduct}=="${vidPidHex(DEFAULT_PID)}", MODE="0666", GROUP="users"`,
   `ACTION=="add", SUBSYSTEM=="usb", ATTRS{idVendor}=="${vidPidHex(FEL_VENDOR_ID)}", ATTRS{idProduct}=="${vidPidHex(FEL_PRODUCT_ID)}", MODE="0666", GROUP="users", TEST=="power/autosuspend", ATTR{power/autosuspend}="-1"`,
   `ACTION=="add", SUBSYSTEM=="usb", ATTRS{idVendor}=="${vidPidHex(DFU_VENDOR_ID)}", ATTRS{idProduct}=="${vidPidHex(DFU_PRODUCT_ID)}", MODE="0666", GROUP="users"`,
+  'SUBSYSTEM=="usb", ATTR{idVendor}=="1a86", ATTR{idProduct}=="8010", ATTR{product}=="ePass Web Bridge", TAG+="uaccess"',
 ].join('\n\n')

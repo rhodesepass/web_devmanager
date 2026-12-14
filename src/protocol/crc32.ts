@@ -8,8 +8,8 @@ for (let i = 0; i < 256; i++) {
   TABLE[i] = c
 }
 
-export function crc32 (data: Uint8Array): number {
-  let crc = 0xFFFFFFFF
+export function crc32 (data: Uint8Array, initial = 0): number {
+  let crc = initial ^ 0xFFFFFFFF
   for (let i = 0; i < data.length; i++) {
     crc = TABLE[(crc ^ data[i]) & 0xFF] ^ (crc >>> 8)
   }

@@ -1,9 +1,23 @@
 import { createRouter, createWebHistory } from 'vue-router'
+import { supportsDeviceRoute } from '@/composables/useDevice'
 import { useTransferLock } from '@/composables/useTransferLock'
+import { capturePair } from '@/device/pair'
 
+capturePair()
 const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
   routes: [
+    { path: '/docs/:topic?', component: () => import('@/pages/manual.vue') },
+    { path: '/app', component: () => import('@/pages/mobile.vue') },
+    { path: '/pair', component: () => import('@/pages/mobile.vue') },
+    { path: '/materials/share', component: () => import('@/pages/materialShare.vue'), meta: { embedCapable: true } },
+    { path: '/settings', component: () => import('@/pages/settings.vue') },
+    { path: '/diagnostics', component: () => import('@/pages/diagnostics.vue') },
+    { path: '/streetpass', component: () => import('@/pages/streetpass.vue') },
+    { path: '/studio', component: () => import('@/pages/studio.vue') },
+    { path: '/packages', component: () => import('@/pages/packages.vue') },
+    { path: '/system', component: () => import('@/pages/packages.vue'), props: { system: true } },
+    { path: '/operators', component: () => import('@/pages/operators.vue') },
     {
       path: '/',
       component: () => import('@/pages/connection.vue'),
@@ -12,24 +26,8 @@ const router = createRouter({
       path: '/files',
       component: () => import('@/pages/files.vue'),
     },
-    {
-      path: '/materials',
-      component: () => import('@/pages/materials.vue'),
-    },
-    {
-      path: '/materials/share',
-      component: () => import('@/pages/materialShare.vue'),
-      meta: { embedCapable: true },
-    },
-    {
-      path: '/apps',
-      component: () => import('@/pages/apps.vue'),
-    },
-    {
-      path: '/apps/share',
-      component: () => import('@/pages/appShare.vue'),
-      meta: { embedCapable: true },
-    },
+    { path: '/materials', redirect: '/operators' },
+    { path: '/apps', redirect: '/packages' },
     {
       path: '/editor',
       component: () => import('@/pages/editor.vue'),
@@ -47,14 +45,9 @@ const router = createRouter({
       path: '/terminal',
       component: () => import('@/pages/terminal.vue'),
     },
-    {
-      path: '/flash',
-      component: () => import('@/pages/flash.vue'),
-    },
-    {
-      path: '/repro',
-      component: () => import('@/pages/reproGuide.vue'),
-    },
+    { path: '/flash', redirect: '/system' },
+    { path: '/bootlogo', redirect: '/studio' },
+    { path: '/:pathMatch(.*)*', redirect: '/' },
   ],
 })
 
@@ -62,6 +55,9 @@ router.beforeEach((to, from) => {
   const { active } = useTransferLock()
   if (active.value && to.path !== from.path) {
     return false
+  }
+  if (!supportsDeviceRoute(to.path)) {
+    return '/'
   }
 })
 

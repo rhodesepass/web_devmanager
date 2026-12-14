@@ -62,6 +62,15 @@
     </v-alert>
 
     <v-alert
+      v-if="connected && appPlatform === 'unknown'"
+      class="mb-4"
+      type="warning"
+      variant="tonal"
+    >
+      无法识别此设备的应用平台，已暂停商店安装。
+    </v-alert>
+
+    <v-alert
       v-if="!isEmbed && !connected"
       class="mb-4"
       type="info"
@@ -121,7 +130,7 @@
         sm="6"
       >
         <SharedAppCard
-          :disabled="busy"
+          :disabled="busy || (connected && appPlatform === 'unknown')"
           :downloading="downloadingUuid === entry.uuid"
           :entry="entry"
           :install-state="connected ? entryStates.get(entry.uuid)?.state ?? null : null"
@@ -195,8 +204,9 @@
 </template>
 
 <script lang="ts" setup>
+  import type { DeviceClient } from '@/device/types'
   import type { AppStorage, SharedAppEntry, SharedAppInstallState } from '@/types/app'
-  import { computed, onMounted, ref } from 'vue'
+  import { computed, onMounted, ref, watch } from 'vue'
   import PageHeader from '@/components/PageHeader.vue'
   import SharedAppCard from '@/components/SharedAppCard.vue'
   import { useApps } from '@/composables/useApps'
@@ -204,6 +214,7 @@
   import { useNotifications } from '@/composables/useNotifications'
   import { useTransferLock } from '@/composables/useTransferLock'
   import { useUsb } from '@/composables/useUsb'
+  import { getDevicePlatform } from '@/config/devicePlatforms'
   import { formatBytes } from '@/utils/format'
   import {
     downloadSharedAppZipFile,
@@ -217,7 +228,8 @@
   const { isEmbed } = useEmbedMode()
   const { notify } = useNotifications()
   const transferLock = useTransferLock()
-  const { connected } = useUsb()
+  const { connected, client, devInfo } = useUsb()
+  const appPlatform = computed(() => connected.value ? getDevicePlatform(devInfo.value) : 'f1c')
 
   const {
     apps,
@@ -233,6 +245,7 @@
   const allEntries = ref<SharedAppEntry[]>([])
   const searchQuery = ref('')
   const loading = ref(false)
+  let manifestGeneration = 0
   const loadError = ref<string | null>(null)
   const downloading = ref(false)
   const downloadingUuid = ref<string | null>(null)
@@ -241,6 +254,8 @@
   const showStorageDialog = ref(false)
   const showUpdateDialog = ref(false)
   const pendingEntry = ref<SharedAppEntry | null>(null)
+  let pendingClient: DeviceClient | null = null
+  let pendingPlatform: typeof appPlatform.value | null = null
   const installStorage = ref<AppStorage>('nand')
 
   const filteredEntries = computed(() =>
@@ -284,19 +299,29 @@
   )
 
   async function loadManifest () {
+    const generation = ++manifestGeneration
+    const platform = appPlatform.value
+    if (platform === 'unknown') {
+      allEntries.value = []
+      loadError.value = null
+      loading.value = false
+      return
+    }
     loading.value = true
     loadError.value = null
     try {
-      allEntries.value = await fetchSharedAppManifest()
+      const entries = await fetchSharedAppManifest(platform)
+      if (generation === manifestGeneration) allEntries.value = entries
     } catch (error: unknown) {
       const msg = error instanceof Error ? error.message : String(error)
-      loadError.value = msg
+      if (generation === manifestGeneration) loadError.value = msg
     } finally {
-      loading.value = false
+      if (generation === manifestGeneration) loading.value = false
     }
   }
 
   function onCardAction (entry: SharedAppEntry) {
+    if (connected.value && appPlatform.value === 'unknown') return
     if (isEmbed.value) {
       const url = resolveSharedAppUrl(entry.download_url)
       if (url) {
@@ -305,6 +330,8 @@
       return
     }
     pendingEntry.value = entry
+    pendingClient = client.value
+    pendingPlatform = appPlatform.value
     if (!connected.value) {
       void runLocalDownload(entry)
       return
@@ -342,7 +369,10 @@
 
   async function confirmInstall (isUpdate: boolean) {
     const entry = pendingEntry.value
-    if (!entry || !connected.value) {
+    const installClient = pendingClient
+    const platform = pendingPlatform
+    if (!entry || !installClient || !connected.value || client.value !== installClient
+      || platform === 'unknown' || platform !== appPlatform.value) {
       return
     }
     showStorageDialog.value = false
@@ -358,6 +388,9 @@
         downloadProgress.value = { name: entry.name, loaded, total }
         transferLock.update(entry.name, loaded, total ?? 0)
       })
+      if (client.value !== installClient || appPlatform.value !== platform) {
+        throw new Error('设备连接已变化，请重新选择应用')
+      }
 
       downloading.value = false
       downloadingUuid.value = null
@@ -379,6 +412,16 @@
   onMounted(() => {
     void loadManifest()
   })
+
+  watch([client, appPlatform], () => {
+    pendingEntry.value = null
+    pendingClient = null
+    pendingPlatform = null
+    showStorageDialog.value = false
+    showUpdateDialog.value = false
+    allEntries.value = []
+    void loadManifest()
+  }, { flush: 'sync' })
 </script>
 
 <style scoped>

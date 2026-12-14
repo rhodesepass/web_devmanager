@@ -2,7 +2,7 @@
 export const siteLinks = {
   github: 'https://github.com/rhodesepass/',
   /** 通行证调试 / 项目文档 */
-  debugDocs: 'https://epm.iccmc.cc/',
+  debugDocs: 'https://epnext.iccmc.cc/docs',
   qqGroup1: '1033668603',
   qqGroup2: '1072955003',
   qqQrImage1: '/qq-group-qr1.png',
@@ -12,7 +12,7 @@ export const siteLinks = {
   /** 固件清单基址（manifest.json 等） */
   flashBase: 'https://epflash.iccmc.cc/',
   /** 在线分享素材静态资源基址（manifest、previews 等） */
-  sharedMaterialsBase: '/asset2share/',
+  sharedMaterialsBase: 'https://epmanifest.iccmc.cc/operators/',
   /** 应用商店静态资源基址（manifest、previews、apps 等） */
   sharedAppsBase: '/app2share/',
   /** USB 诊断工具 UsbTreeView（exe） */

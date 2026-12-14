@@ -1,10 +1,12 @@
 <template>
   <div>
     <PageHeader
-      subtitle="管理设备上的扩列图，上传前可裁剪为 9:16 竖屏"
+      subtitle="制作个人名片，或浏览通行证中的扩列图。"
       title="扩列图"
     />
 
+    <ContactStudio />
+    <h2 class="panel-title">设备图库</h2>
     <v-alert v-if="!connected" class="mb-4" type="info" variant="tonal">
       请先连接设备以管理设备上的扩列图。
     </v-alert>
@@ -117,6 +119,7 @@
 <script lang="ts" setup>
   import type { DispImgInfo } from '@/types/dispimg'
   import { computed, ref } from 'vue'
+  import ContactStudio from '@/components/ContactStudio.vue'
   import ConfirmDialog from '@/components/ConfirmDialog.vue'
   import DispImgCard from '@/components/DispImgCard.vue'
   import DispImgUploadDialog from '@/components/DispImgUploadDialog.vue'
