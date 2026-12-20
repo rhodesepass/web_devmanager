@@ -73,7 +73,7 @@
             type="warning"
             variant="tonal"
           >
-            Windows 下使用刷机功能需要手动安装 libusb 驱动，素材管理功能不受影响。
+            下方驱动包只用于 FEL 和 DFU。ePass Web Bridge 使用 Windows 自带的 WinUSB，首次连接时请等待驱动安装完成，再在浏览器中选择该设备。
           </v-alert>
 
           <p class="text-body-2 font-weight-medium mb-1">方式一：一键安装（推荐）</p>

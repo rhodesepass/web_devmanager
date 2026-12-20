@@ -1,8 +1,9 @@
 <template>
   <div v-if="props.factoryPage && interrupted && !device && !active" class="stack flow">
     <b>首次刷机未完成 · {{ interrupted.model }}</b>
-    <p>保持供电，加载同一份线上固件后重新选择原来的 USB 桥。将重新擦写 BMC，不重复擦写系统盘。</p>
-    <v-btn :disabled="props.factory?.sha !== interrupted.sha" @click="resumeFactory">继续首次刷机</v-btn>
+    <p>保持供电。原桥仍连接时点「继续首次刷机」。设备已回到 FEL 时可重新加载 USB 桥。两种方式都会重新擦写 BMC，保留已写入的系统盘。</p>
+    <v-btn :disabled="props.factory?.sha !== interrupted.sha" @click="resumeFactory(false)">继续首次刷机</v-btn>
+    <v-btn :disabled="props.factory?.sha !== interrupted.sha" variant="outlined" @click="resumeFactory(true)">从 FEL 重新加载 USB 桥</v-btn>
   </div>
 
   <div v-if="!props.factoryPage && saved && !device && !active" class="stack flow">
@@ -61,6 +62,7 @@
     bmc?: BmcImage
     logo?: Uint8Array
     factory?: FactoryPlan
+    resume?: boolean
   }
 
   interface Pending {
@@ -132,7 +134,7 @@
 
   const path = computed(() => {
     const stages: Stage[] = ['prepare', 'fel']
-    if (plan.value?.targets.length) stages.push('dfu')
+    if (plan.value?.targets.length && !plan.value.resume) stages.push('dfu')
     if (plan.value?.bmc || plan.value?.logo) stages.push('bridge', 'restart')
     stages.push('verify')
     return stages
@@ -157,6 +159,7 @@
   function end () {
     epoch++
     fallback.value = false
+    unsafe.value = false
     step.value = 'idle'
     bridge = previous = receipt = undefined
     plan.value = undefined
@@ -251,13 +254,23 @@
     })
   }
 
-  function resumeFactory () {
+  function resumeFactory (fromFel: boolean) {
     const p = interrupted.value
     const f = props.factory
     if (!p || !f || p.sha !== f.sha || active.value || lock.active.value || device.value) return
     if (!confirm('确认继续首次刷机？将重新擦除原设备的 BMC 并写入型号 ' + p.model + '。')) return
     id = p.id
-    plan.value = firstPlan({ ...f, model: p.model })
+    plan.value = { ...firstPlan({ ...f, model: p.model }), resume: true }
+    if (fromFel) {
+      void perform(async () => {
+        step.value = 'prepare'
+        report('从 FEL 重新加载 USB 桥')
+        const d = await navigator.usb.requestDevice({ filters: [{ vendorId: 0x1f_3a, productId: 0xef_e8 }] })
+        await startDfu(d, id, undefined, [], false, report, await getBridge())
+        next('bridge', '已加载 USB 桥，等待原通行证的 ePass Web Bridge。')
+      })
+      return
+    }
     unsafe.value = true
     step.value = 'bridge'
     proceed()

@@ -106,6 +106,77 @@ describe('USB 外设传输', () => {
     await expect(checkBmc(extended)).rejects.toThrow()
   })
 
+  it('只在下载准备阶段接回同一块板的新 USB 句柄，不重复擦写', async () => {
+    const id = 'EP-' + 'a'.repeat(32)
+    const disconnected = new DOMException('The device was disconnected.', 'NotFoundError')
+    const old = { controlTransferOut: vi.fn().mockRejectedValue(disconnected) } as unknown as USBDevice
+    const replacement = {
+      vendorId: 0x1a_86, productId: 0x80_10, serialNumber: id, productName: 'ePass Web Bridge',
+      open: vi.fn(), claimInterface: vi.fn(),
+      configuration: { interfaces: [{ interfaceNumber: 0, alternate: {
+        interfaceClass: 255, interfaceSubclass: 0x45, interfaceProtocol: 0x50,
+        endpoints: ['in', 'out'].map(direction => ({ direction, type: 'bulk', endpointNumber: 3, packetSize: 64 })),
+      } }] },
+      controlTransferOut: vi.fn().mockResolvedValueOnce({ status: 'ok' }).mockRejectedValueOnce(disconnected),
+      transferOut: vi.fn(),
+    }
+    const wrong = { ...replacement, serialNumber: 'EP-' + 'b'.repeat(32), open: vi.fn() }
+    const getDevices = vi.fn().mockResolvedValueOnce([wrong]).mockResolvedValue([wrong, replacement])
+    vi.stubGlobal('navigator', { usb: { getDevices } })
+    vi.useFakeTimers()
+    try {
+      const bridge = new EspBridge(old, id)
+      const result = expect(bridge.start(vi.fn())).rejects.toThrow('0x54/0')
+      await vi.runAllTimersAsync()
+      await result
+      expect(getDevices).toHaveBeenCalledTimes(2)
+      expect(wrong.open).not.toHaveBeenCalled()
+      expect(replacement.claimInterface).toHaveBeenCalledWith(0)
+      expect(replacement.controlTransferOut).toHaveBeenCalledTimes(2)
+      expect(replacement.transferOut).not.toHaveBeenCalled()
+      await expect(bridge.eraseFactory()).rejects.toThrow('先核对')
+    } finally {
+      vi.useRealTimers()
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('控制请求被拒绝时显示请求码，不重放复位', async () => {
+    const controlTransferOut = vi.fn().mockResolvedValue({ status: 'stall' })
+    const bridge = new EspBridge({ controlTransferOut } as unknown as USBDevice, '')
+    await expect(bridge.start(vi.fn())).rejects.toThrow('0x53/3')
+    expect(controlTransferOut).toHaveBeenCalledOnce()
+  })
+
+  it('ROM 同步超时后只重试一次握手', async () => {
+    const id = 'EP-' + 'b'.repeat(32)
+    const d = {
+      vendorId: 0x1a_86, productId: 0x80_10, serialNumber: id, productName: 'ePass Web Bridge',
+      open: vi.fn(), close: vi.fn().mockResolvedValue(undefined), claimInterface: vi.fn(),
+      configuration: { interfaces: [{ interfaceNumber: 0, alternate: {
+        interfaceClass: 255, interfaceSubclass: 0x45, interfaceProtocol: 0x50,
+        endpoints: ['in', 'out'].map(direction => ({ direction, type: 'bulk', endpointNumber: 3, packetSize: 64 })),
+      } }] },
+      controlTransferOut: vi.fn().mockResolvedValue({ status: 'ok' }),
+      transferOut: vi.fn(async (_ep, bytes) => ({ status: 'ok', bytesWritten: bytes.length })),
+      transferIn: vi.fn(() => new Promise(() => {})),
+    }
+    vi.stubGlobal('navigator', { usb: { getDevices: async () => [d] } })
+    vi.useFakeTimers()
+    try {
+      const bridge = new EspBridge(d as unknown as USBDevice, id)
+      const result = expect(bridge.start(vi.fn())).rejects.toThrow('USB 桥超时')
+      await vi.runAllTimersAsync()
+      await result
+      expect(d.transferIn).toHaveBeenCalledTimes(2)
+      expect(d.open).toHaveBeenCalledOnce()
+      expect(d.controlTransferOut.mock.calls.map(([q]) => q.request)).toEqual([0x53, 0x54, 0x53, 0x54])
+    } finally {
+      vi.useRealTimers()
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('组合更新交接至 M 模式且不设置用户数据擦除标志', () => {
     const bytes = mailbox([0, 100, 200], true, { size: 8192, sha: new Uint8Array(32).fill(17) })
     expect(bytes[9]).toBe(0x34)

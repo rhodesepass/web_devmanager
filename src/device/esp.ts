@@ -86,7 +86,7 @@ export class EspBridge implements BootFlash {
   private timeout = 15_000
   private ready = false
   private erased = false
-  constructor (private readonly device: USBDevice, private readonly id: string) {}
+  constructor (private device: USBDevice, private readonly id: string) {}
 
   async eraseFactory () {
     if (!this.ready) {
@@ -129,10 +129,55 @@ export class EspBridge implements BootFlash {
 
   private async control (request: number, index: number) {
     if (this.lost) throw new Error('USB 桥已断开')
-    const result = await this.timed(this.device.controlTransferOut({
-      requestType: 'vendor', recipient: 'device', request, value: protocol, index,
-    }))
-    if (result.status !== 'ok') throw new Error(`桥控制请求失败 ${request.toString(16)}/${index}`)
+    const cmd = `0x${request.toString(16)}/${index}`
+    try {
+      const result = await this.timed(this.device.controlTransferOut({
+        requestType: 'vendor', recipient: 'device', request, value: protocol, index,
+      }))
+      if (result.status !== 'ok') throw new Error(result.status)
+    } catch (cause) {
+      const reason = cause instanceof Error ? cause.message : String(cause)
+      throw new Error(`USB 桥控制请求 ${cmd} 失败（${reason}）`, { cause })
+    }
+  }
+
+  private async enterDownload (report: Progress) {
+    report('进入 ESP32-C3 下载模式')
+    await this.control(0x53, 3)
+    await wait(400)
+    report('设置 USB 桥波特率 115200')
+    await this.control(0x54, 0)
+    report('同步 ESP32-C3 下载接口')
+    const sync = new Uint8Array(36).fill(0x55)
+    sync.set([7, 7, 0x12, 0x20])
+    await this.send(Uint8Array.of(0, 8, sync.length, 0, 0, 0, 0, 0, ...sync))
+    await wait(100)
+    await this.command(8, sync)
+    for (let i = 0; i < 7; i++) await this.response(8)
+    return this.command(0x14, words(), undefined, 20)
+  }
+
+  private async prepareDownload (report: Progress) {
+    try {
+      return await this.enterDownload(report)
+    } catch (error) {
+      const cause = error instanceof Error ? error.cause ?? error : error
+      if (!this.lost && (!(cause instanceof DOMException) || !['NotFoundError', 'NetworkError'].includes(cause.name))) throw error
+      // 只重试 ROM 握手，避免重复擦写。重新打开前丢弃旧串口帧。
+      await this.close()
+      report('USB 桥握手中断，正在重新连接原设备')
+      for (let i = 0; i < 20; i++) {
+        await wait(400)
+        const bridges = (await navigator.usb.getDevices()).filter(d => matchBridge(d, this.id))
+        if (bridges.length !== 1) continue
+        this.device = bridges[0]!
+        this.reader = new SlipReader()
+        this.lost = false
+        await this.open()
+        return this.enterDownload(report)
+      }
+      throw error
+    }
   }
 
   async open () {
@@ -211,17 +256,7 @@ export class EspBridge implements BootFlash {
 
   async start (report: Progress) {
     this.ready = this.erased = false
-    report('进入 ESP32-C3 下载模式')
-    await this.control(0x53, 3)
-    await wait(400)
-    await this.control(0x54, 0)
-    const sync = new Uint8Array(36).fill(0x55)
-    sync.set([7, 7, 0x12, 0x20])
-    await this.send(Uint8Array.of(0, 8, sync.length, 0, 0, 0, 0, 0, ...sync))
-    await wait(100)
-    await this.command(8, sync)
-    for (let i = 0; i < 7; i++) await this.response(8)
-    const info = await this.command(0x14, words(), undefined, 20)
+    const info = await this.prepareDownload(report)
     if (u32(info, 20) !== 5) throw new Error('目标不是 ESP32-C3')
     const crypt = info[12]!
     if ((u32(info, 8) & 5) || ((crypt ^ crypt >> 1 ^ crypt >> 2) & 1)) {
@@ -240,8 +275,10 @@ export class EspBridge implements BootFlash {
     if (decode(await this.receive()) !== 'OHAI') throw new Error('ESP 刷写程序未启动')
     await this.command(0x0f, words(500_000, 115_200))
     await wait(60)
+    report('设置 USB 桥波特率 500000')
     await this.control(0x54, 1)
     await wait(50)
+    report('核对 ESP32-C3 Flash 容量')
     await this.command(0x0d, words(0))
     const jedec = await this.spiCommand(0x9f, 24)
     if ((jedec >>> 16 & 255) !== 22) throw new Error('未识别到 4 MiB ESP NOR')
