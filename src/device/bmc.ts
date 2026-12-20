@@ -92,11 +92,10 @@ function bootInfo (app: Uint8Array) {
   throw new Error('BMC 中没有找到支持 C8 开机图的 srgnboot')
 }
 
-export async function checkBmc (bytes: Uint8Array, release?: Release): Promise<BmcImage> {
-  if (bytes.length > SLOT_SIZE || bytes.length < 256) {
-    throw new Error('BMC 应用大小超出槽位限制')
+export async function checkEspImage (bytes: Uint8Array) {
+  if (bytes.length < 32 || bytes[0] !== 0xe9 || !bytes[1] || bytes[1] > 16 || view(bytes).getUint16(12, true) !== 5) {
+    throw new Error('ESP32-C3 镜像头无效')
   }
-  const { spl, ...info } = bootInfo(bytes)
   let pos = 24
   let checksum = 0xef
   for (let i = 0; i < bytes[1]!; i++) {
@@ -118,6 +117,14 @@ export async function checkBmc (bytes: Uint8Array, release?: Release): Promise<B
     || await digest(bytes.subarray(0, end)) !== hex(bytes.slice(end))) {
     throw new Error('BMC 镜像校验失败')
   }
+}
+
+export async function checkBmc (bytes: Uint8Array, release?: Release): Promise<BmcImage> {
+  if (bytes.length > SLOT_SIZE || bytes.length < 256) {
+    throw new Error('BMC 应用大小超出槽位限制')
+  }
+  const { spl, ...info } = bootInfo(bytes)
+  await checkEspImage(bytes)
   const sha = await digest(bytes)
   if (release) {
     const m = release.meta.esp_firmware
@@ -264,7 +271,7 @@ export function logoRecord (seq: number, data: Uint8Array, base: BootInfo) {
   return { record, receipt: { size: data.length, egonLength: length, checksum, baseLength: base.length, baseChecksum: base.checksum } }
 }
 
-async function readBack (port: BootFlash, at: number, expected: Uint8Array, progress?: Progress) {
+export async function readBack (port: BootFlash, at: number, expected: Uint8Array, progress?: Progress) {
   const actual = await port.read(at, expected.length, progress)
   if (await digest(actual) !== await digest(expected)) {
     throw new Error('Flash 回读 SHA-256 不一致，已停止')

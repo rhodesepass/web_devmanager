@@ -1,5 +1,11 @@
 <template>
-  <div v-if="saved && !device && !active" class="stack flow">
+  <div v-if="props.factoryPage && interrupted && !device && !active" class="stack flow">
+    <b>首次刷机未完成 · {{ interrupted.model }}</b>
+    <p>保持供电，加载同一份线上固件后重新选择原来的 USB 桥。将重新擦写 BMC，不重复擦写系统盘。</p>
+    <v-btn :disabled="props.factory?.sha !== interrupted.sha" @click="resumeFactory">继续首次刷机</v-btn>
+  </div>
+
+  <div v-if="!props.factoryPage && saved && !device && !active" class="stack flow">
     <b>上次 USB 桥操作未结束</b>
 
     <template v-if="saved.sha">
@@ -31,7 +37,7 @@
     <div v-if="active && !busy" class="actions">
       <v-btn v-if="fallback && device" color="primary" @click="restartAndVerify">仅重启并复核</v-btn>
       <v-btn color="primary" :variant="fallback && device ? 'outlined' : 'flat'" @click="proceed()">{{ actions[step] }}</v-btn>
-      <v-btn v-if="step === 'bridge' && !unsafe" variant="outlined" @click="leaveBridge">不写入并重启</v-btn>
+      <v-btn v-if="step === 'bridge' && !unsafe && !plan?.factory" variant="outlined" @click="leaveBridge">不写入并重启</v-btn>
       <v-btn v-if="!unsafe" variant="text" @click="stop">结束向导</v-btn>
     </div>
   </div>
@@ -43,7 +49,8 @@
   import { useNext } from '@/composables/useNext'
   import { type BmcImage, LogoFallbackError, program, type Receipt, type Runtime, runtime, validateLogo, verifyPeripheral } from '@/device/bmc'
   import { bridgeFilter, EspBridge, matchBridge } from '@/device/esp'
-  import { getBridge, readSerial, type Release, startDfu, type Target, verify, writeDfu } from '@/device/firmware'
+  import { type FactoryPlan, programFactory, validModel, verifyFactory } from '@/device/factory'
+  import { getBridge, partitions, readSerial, type Release, startDfu, type Target, verify, writeDfu } from '@/device/firmware'
   import { run, wait } from '@/device/next'
   import { formatBytes } from '@/utils/format'
 
@@ -53,6 +60,7 @@
     fs?: boolean
     bmc?: BmcImage
     logo?: Uint8Array
+    factory?: FactoryPlan
   }
 
   interface Pending {
@@ -61,7 +69,22 @@
     sha?: string
   }
 
-  const props = defineProps<{ retryImage?: BmcImage }>()
+  const props = defineProps<{ retryImage?: BmcImage, factoryPage?: boolean, factory?: FactoryPlan }>()
+  const factoryKey = 'epass.firstFlash'
+  type Interrupted = { id: string, sha: string, model: string }
+  const interrupted = shallowRef<Interrupted>()
+  try {
+    const p = JSON.parse(sessionStorage.getItem(factoryKey) || 'null')
+    if (p && /^EP-[a-f0-9]{32}$/.test(p.id) && typeof p.model === 'string' && validModel(p.model)) interrupted.value = p
+  } catch { /* 禁用站点存储时仍可在同一页面重试 */ }
+
+  function saveFactory (pending?: Interrupted) {
+    interrupted.value = pending
+    try {
+      if (pending) sessionStorage.setItem(factoryKey, JSON.stringify(pending))
+      else sessionStorage.removeItem(factoryKey)
+    } catch { /* 仅保留当前会话内存中的状态 */ }
+  }
   const key = 'epass.pendingBridge'
   const saved = shallowRef<Pending>()
   const panel = ref<HTMLDivElement>()
@@ -82,7 +105,7 @@
   const { connect, disconnect } = useDevice()
   const emit = defineEmits<{ verified: [status: Runtime | undefined] }>()
   const names = { idle: '', prepare: '核对设备', fel: 'FEL', dfu: 'DFU', bridge: 'USB 桥', restart: '重启', verify: '回读验证' }
-  const actions = { idle: '', prepare: '', fel: '选择 D1s FEL', dfu: '选择 USB download gadget',
+  const actions = { idle: '', prepare: '', fel: '选择 D1s FEL', dfu: '选择 srgnboot DFU',
                     bridge: '选择 ePass Web Bridge', restart: '重新连接桥并重启', verify: '连接 APP 并回读' }
   type Stage = keyof typeof names
   const step = ref<Stage>('idle')
@@ -205,13 +228,49 @@
     })
   }
 
+  function firstPlan (factory: FactoryPlan, fs = false) {
+    return { factory, fs, targets: [...partitions], system: factory.system, bmc: factory.bmc, logo: factory.logo }
+  }
+
+  function beginFactory (fs: boolean) {
+    const f = props.factory
+    if (!f || !validModel(f.model) || active.value || lock.active.value) return
+    const c = device.value
+    void perform(async () => {
+      step.value = 'prepare'
+      report('准备首次刷机')
+      bridge = await getBridge()
+      id = c ? await readSerial(c) : ''
+      plan.value = firstPlan(f, fs)
+      if (device.value !== c) throw new Error('连接已变化')
+      if (c) {
+        await run(c, 'epnbmc fel')
+        await disconnect()
+      }
+      next('fel', '请选择待刷通行证的 D1s FEL（1f3a:efe8），核对芯片标识后再确认擦除。')
+    })
+  }
+
+  function resumeFactory () {
+    const p = interrupted.value
+    const f = props.factory
+    if (!p || !f || p.sha !== f.sha || active.value || lock.active.value || device.value) return
+    if (!confirm('确认继续首次刷机？将重新擦除原设备的 BMC 并写入型号 ' + p.model + '。')) return
+    id = p.id
+    plan.value = firstPlan({ ...f, model: p.model })
+    unsafe.value = true
+    step.value = 'bridge'
+    proceed()
+  }
+
   function next (stage: 'fel' | 'dfu' | 'bridge' | 'verify', text: string) {
     report(text)
     step.value = stage
     const token = ++epoch
     if (stage === 'fel') return
     void (async () => {
-      for (let i = 0; i < 75 && token === epoch; i++) {
+      const attempts = stage === 'dfu' && plan.value?.factory ? 450 : 75
+      for (let i = 0; i < attempts && token === epoch; i++) {
         await wait(400)
         const list = await navigator.usb.getDevices()
         if (token !== epoch) break
@@ -230,7 +289,9 @@
 
   function afterNand () {
     if (bridge) {
-      remember({ id, before: previous! })
+      const f = plan.value?.factory
+      if (f) saveFactory({ id, model: f.model, sha: f.sha })
+      else remember({ id, before: previous! })
       next('bridge', '等待外设桥。首次连接请选择 ePass Web Bridge。')
     } else next('verify', 'NAND 已写入。等待通行证返回管理模式后校验。')
   }
@@ -245,18 +306,29 @@
       await port.open()
       if (!receipt) {
         await port.start(report)
-        receipt = await program(port, previous!, request.bmc, request.logo, report, () => {
-          unsafe.value = !!request.bmc
-          if (request.bmc) remember({ id, before: previous!, sha: request.bmc.sha })
-        })
+        if (request.factory) {
+          unsafe.value = true
+          receipt = await programFactory(port, request.factory, report)
+        } else {
+          receipt = await program(port, previous!, request.bmc, request.logo, report, () => {
+            unsafe.value = !!request.bmc
+            if (request.bmc) remember({ id, before: previous!, sha: request.bmc.sha })
+          })
+          remember({ id, before: previous! })
+        }
         unsafe.value = false
-        remember({ id, before: previous! })
       }
       step.value = 'restart'
       report('Flash 已验证，正在重启')
       await port.reboot()
-      remember()
-      next('verify', '等待 APP 管理接口，核对实际启动结果。')
+      if (request.factory) {
+        saveFactory()
+        if (saved.value?.id === id) remember()
+        next('verify', '首次刷机写入完成，BMC 回读通过。请等待触控检查和「快速上手」。可结束向导，或在通行证「主菜单 → 设置 → 连接与设备 → USB 模式」选择「管理 APP」后复核型号、系统和触控。')
+      } else {
+        remember()
+        next('verify', '等待 APP 管理接口，核对实际启动结果。')
+      }
     } finally {
       await port.close()
     }
@@ -269,8 +341,13 @@
       switch (step.value) {
         case 'fel': {
           const d = await navigator.usb.requestDevice({ filters: [{ vendorId: 0x1f_3a, productId: 0xef_e8 }] })
-          await startDfu(d, id, request.system, request.targets, !!request.fs, report, bridge)
-          if (request.targets.length > 0) next('dfu', '等待 DFU。首次连接请选择 USB download gadget。')
+          const f = request.factory
+          const confirmErase = f && ((sid: string) => confirm([
+            '首次刷机 · ' + f.version, '芯片标识 ' + sid, '写入型号 ' + f.model,
+            '确认这是 srgncity 通行证？将全片擦除系统盘和 BMC，所有用户数据、配置和蓝牙配对都会丢失。此操作无法撤销。',
+          ].join('\n')))
+          id = await startDfu(d, id, request.system, request.targets, !!request.fs, report, bridge, confirmErase)
+          if (request.targets.length > 0) next('dfu', (f ? '正在全片擦除系统盘，设备可能暂时消失，请耐心等待。' : '') + '请选择 srgnboot DFU（1f3a:1010）。')
           else afterNand()
           break
         }
@@ -297,6 +374,10 @@
           const status = receipt ? await verifyPeripheral(c, receipt) : undefined
           if (request.targets.length > 0) await verify(c, id, request.system!, request.targets, report)
           const results: string[] = []
+          if (request.factory) {
+            const touch = await verifyFactory(c, request.factory)
+            results.push('首次刷机验证通过', request.factory.model, '触控 ' + touch)
+          }
           if (request.targets.length > 0) results.push('NAND 回读一致')
           if (request.bmc) results.push('BMC 回读一致，已启动 ' + status!.build)
           if (request.logo) results.push(status!.size > 0 ? '开机图已生效，启动头校验通过' : '默认开机图已生效')
@@ -362,6 +443,11 @@
   }
 
   function stop () {
+    if (plan.value?.factory && step.value === 'verify' && !busy.value && !unsafe.value) {
+      end()
+      report('首次刷机写入完成，已结束向导，未完成启动复核。')
+      return
+    }
     if (busy.value || unsafe.value || !confirm('结束向导？停留在 FEL 或 DFU 的设备可能需要使用 epntool 恢复。')) return
     end()
     report('已结束向导，尚未完成回读')
@@ -370,7 +456,8 @@
   onUnmounted(() => {
     if (active.value) end()
   })
-  defineExpose({ active, begin, compare, clear })
+  const activeModel = computed(() => plan.value?.factory?.model)
+  defineExpose({ active, activeModel, begin, beginFactory, compare, clear })
 </script>
 <style scoped>
 .flow {gap:12px;padding:16px;border-left:3px solid var(--signal);background:var(--wash)}

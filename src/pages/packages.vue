@@ -13,6 +13,11 @@
     <FirmwareUpdate v-if="system" ref="fw" :current="current" />
 
     <template v-if="!fw?.active">
+      <div v-if="system" class="row">
+        <span class="sub">空板或需要清空系统盘和 BMC 的通行证，请使用首次刷机。</span>
+        <v-btn prepend-icon="mdi-chip" to="/first-flash" variant="outlined">首次刷机</v-btn>
+      </div>
+
       <div class="actions">
         <v-btn color="primary" :disabled="busy" prepend-icon="mdi-package-up" @click="picker?.click()">打开 .eppk</v-btn>
 

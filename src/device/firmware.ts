@@ -79,7 +79,10 @@ export async function readSerial (c: DeviceClient) {
   }
   return serial(from64(await run(c, 'dd if=/sys/bus/nvmem/devices/sunxi-sid0/nvmem bs=16 count=1 2>/dev/null | base64')))
 }
-export function mailbox (sizes: number[], fs = false, bridge?: { size: number, sha: Uint8Array }) {
+export function mailbox (sizes: number[], fs = false, bridge?: { size: number, sha: Uint8Array }, factory = false) {
+  if (factory && (!bridge || sizes.length !== partitions.length || !sizes.every(n => Number.isInteger(n) && n > 0))) {
+    throw new Error('首次刷机需要全部系统分区和 USB 桥')
+  }
   const result = new Uint8Array(bridge ? 60 : 24)
   if (bridge) {
     if (bridge.size < 24 || bridge.size > 32_768 || bridge.sha.length !== 32) {
@@ -89,7 +92,7 @@ export function mailbox (sizes: number[], fs = false, bridge?: { size: number, s
     result.set(bridge.sha, 28)
   }
   result.set(utf8.encode('Mostima_'))
-  result.set([1, (fs ? 4 : 0) | (bridge ? 0x30 : 8), 85, 73], 8)
+  result.set([1, (fs ? 4 : 0) | (bridge ? 0x30 : 8) | (factory ? 3 : 0), 85, 73], 8)
   for (const [i, n] of sizes.entries()) {
     new DataView(result.buffer).setUint32(12 + 4 * i, n, true)
   }
@@ -104,7 +107,8 @@ export async function getBridge () {
   return bytes
 }
 
-export async function startDfu (device: USBDevice, id: string, system: Release | undefined, targets: Target[], fs: boolean, report: Progress, bridge?: Uint8Array) {
+export async function startDfu (device: USBDevice, id: string, system: Release | undefined, targets: Target[], fs: boolean, report: Progress, bridge?: Uint8Array,
+  confirmFactory?: (serial: string) => boolean) {
   if (device.vendorId !== 0x1f_3a || device.productId !== 0xef_e8) {
     throw new Error('请选择 D1s FEL')
   }
@@ -120,8 +124,12 @@ export async function startDfu (device: USBDevice, id: string, system: Release |
     }
     await fel.write(version.scratchpad, code)
     await fel.exec(version.scratchpad)
-    if (serial(await fel.read(0x4_50_80, 16)) !== id) {
+    const actual = serial(await fel.read(0x4_50_80, 16))
+    if (actual !== id && (id || !confirmFactory)) {
       throw new Error('FEL 芯片与已连接的通行证不一致')
+    }
+    if (confirmFactory && (!system || !bridge || !partitions.every(t => targets.includes(t)) || !confirmFactory(actual))) {
+      throw new Error('已取消首次刷机，未擦除设备')
     }
     if (targets.length === 0) {
       if (!bridge) {
@@ -130,7 +138,7 @@ export async function startDfu (device: USBDevice, id: string, system: Release |
       report('加载 USB 外设桥')
       await fel.write(0x2_00_00, bridge)
       await fel.exec(0x2_00_00 + 20)
-      return
+      return actual
     }
     if (!system) {
       throw new Error('系统镜像不完整')
@@ -147,12 +155,13 @@ export async function startDfu (device: USBDevice, id: string, system: Release |
       size: bridge.length,
       sha: new Uint8Array(await crypto.subtle.digest('SHA-256', new Uint8Array(bridge))),
     }
-    await fel.write(0x40_10_00_00, mailbox(sizes, fs, desc))
+    await fel.write(0x40_10_00_00, mailbox(sizes, fs, desc, !!confirmFactory))
     if (bridge) {
       await fel.write(0x40_11_00_00, bridge)
     }
     report('启动 srgnboot DFU')
     await fel.exec(0x2_00_64)
+    return actual
   } finally {
     await device.close().catch(() => {})
   }

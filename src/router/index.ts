@@ -17,6 +17,7 @@ const router = createRouter({
     { path: '/studio', component: () => import('@/pages/studio.vue') },
     { path: '/packages', component: () => import('@/pages/packages.vue') },
     { path: '/system', component: () => import('@/pages/packages.vue'), props: { system: true } },
+    { path: '/first-flash', component: () => import('@/pages/firstFlash.vue') },
     { path: '/operators', component: () => import('@/pages/operators.vue') },
     {
       path: '/',

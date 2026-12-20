@@ -33,6 +33,7 @@ npm run dev
 - `/materials/share` 只读取 [Next 素材清单](https://epmanifest.iccmc.cc/operators/next/manifest.json)，按清单地址解析封面、缩略图和循环预览。Android 原生界面共用此清单。新素材写 epconfig v3。
 - `src/components/FlashSession.vue` 负责 USB 切换、重连和校验。`src/device/bmc.ts` 验证 BMC 结构、活动槽、开机图双区记录和启动结果。`src/device/esp.ts` 负责 ESP32-C3 下载协议，使用 Espressif [esp-flasher-stub v1.0.0](https://github.com/espressif/esp-flasher-stub/releases/tag/v1.0.0) 的 C3 内存程序。MIT 许可随站点提供。
 - [系统更新](/system) 支持系统 ZIP 和单个 BMC 应用 bin。仅更新用户勾选的 NAND 分区、BMC 应用槽和开机图，保留 ESP 引导、分区表、OTA 元数据及 NVS。[开机图](/studio) 可以读取当前状态、制作和写入图片、恢复设备默认图。
+- [首次刷机](/first-flash) 自动下载并校验官方 srgncity 固件，可从原生 FEL 开始。确认后全擦 NAND 和 ESP NOR，重装系统、BMC、型号和开机图。CH32 由 srgnboot 按需更新。[操作和回读](src/manual/03-连接/09-firmware.md#首次刷机)
 
 ## 共用桥镜像
 

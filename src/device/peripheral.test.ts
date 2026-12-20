@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { crc32 } from '@/protocol'
 import { activeSlot, checkBmc, checkTable, LogoFallbackError, logoRecord, program, sumWords, validateLogo, verifyPeripheral, writeLogo } from './bmc'
 import { EspBridge, matchBridge, slip, SlipReader, words } from './esp'
+import { type FactoryPlan, modelNvs, programFactory, validModel, verifyFactory } from './factory'
 import { mailbox } from './firmware'
 import { digest, hex, utf8 } from './next'
 
@@ -115,11 +116,63 @@ describe('USB 外设传输', () => {
 
   it('屏蔽引导、分区表、NVS、OTA 及越界写入', async () => {
     const bridge = new EspBridge({} as USBDevice, '')
+    await expect(bridge.eraseFactory()).rejects.toThrow('先核对')
+    await expect(bridge.writeInitial(0x80_00, sampleTable())).rejects.toThrow('拒绝')
     for (const at of [0, 0x80_00, 0x90_00, 0xf0_00, 0x2_00_01, 0x3a_00_00]) {
       await expect(bridge.write(at, words(1))).rejects.toThrow('拒绝')
     }
     await expect(bridge.write(0x2_00_00, new Uint8Array(0x18_00_01))).rejects.toThrow('拒绝')
     await expect(bridge.commitLogo(0x80_00)).rejects.toThrow()
+  })
+})
+
+describe('首次刷机', () => {
+  it('仅在全选并预装桥时允许全片擦除', () => {
+    const bridge = { size: 8192, sha: new Uint8Array(32) }
+    expect(mailbox([1, 2, 3], false, bridge, true)[9]).toBe(0x33)
+    expect(mailbox([1, 2, 3], true, bridge, true)[9]).toBe(0x37)
+    expect(() => mailbox([0, 2, 3], false, bridge, true)).toThrow()
+    expect(() => mailbox([1, 2, 3], false, undefined, true)).toThrow()
+  })
+
+  it('生成与 ESP-IDF NVS v2 相同的单页和跨条目型号记录', async () => {
+    for (const bad of ['', ' abc', 'abc ', '设备', 'A'.repeat(49), 'a\nb', 'a\0b']) {
+      expect(validModel(bad)).toBe(false)
+      expect(() => modelNvs(bad)).toThrow()
+    }
+    expect(await digest(modelNvs('ArkEPassNext'))).toBe('6e6e3862075348d08f84d626a60062c15be37fba4491e29aa02949d4e83f9bc8')
+    expect(await digest(modelNvs('A'.repeat(48)))).toBe('700bcbd63972d029d651dae0807e446db6be480d3a63d5afca215f8d4e91f1d2')
+  })
+
+  it('先全擦并回读每个镜像，最后提交分区表，出错时中断', async () => {
+    const { port, data } = memoryFlash()
+    const eraseFactory = vi.fn(async () => {
+      data.fill(255)
+    })
+    const flash = { ...port, eraseFactory, writeInitial: vi.fn(port.write) }
+    const plan = { model: 'example', boot: words(22), logo: logoAsset(), bmc: await checkBmc(await image()),
+      table: sampleTable(), ota: new Uint8Array(8192).fill(255) } as FactoryPlan
+    const result = await programFactory(flash, plan, vi.fn())
+    expect(result.slot).toBe(0)
+    expect(flash.eraseFactory).toHaveBeenCalledOnce()
+    expect(flash.writeInitial).toHaveBeenLastCalledWith(0x80_00, plan.table, expect.any(Function))
+    expect(data.slice(0x90_00, 0xf0_00)).toEqual(modelNvs('example'))
+    expect(data.slice(0x1a_00_00, 0x32_00_00).every(n => n === 255)).toBe(true)
+    flash.read = async () => words(0)
+    await expect(programFactory(flash, plan, vi.fn())).rejects.toThrow('回读')
+    expect(data[0x80_00]).toBe(255)
+  })
+
+  it('复核开机型号与触控状态，保留更高的触控版本', async () => {
+    const plan = { model: 'example', system: { meta: { esp_firmware: { touch_version: 10 } } } } as FactoryPlan
+    const device = (actual: number, failed = 0, model = plan.model) => ({
+      devinfo: async () => ({ model }),
+      commandExec: async () => ({ exitCode: 0, stdout: utf8.encode(`0 0 0 10 0 0 0 ${actual} 0 0 0 ${failed}`) }),
+    }) as unknown as DeviceClient
+    expect(await verifyFactory(device(11), plan)).toBe(11)
+    await expect(verifyFactory(device(9), plan)).rejects.toThrow('触控')
+    await expect(verifyFactory(device(10, 1), plan)).rejects.toThrow('触控')
+    await expect(verifyFactory(device(10, 0, 'other'), plan)).rejects.toThrow('型号')
   })
 })
 

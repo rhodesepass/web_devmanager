@@ -83,7 +83,34 @@ export interface BootFlash {
 export class EspBridge implements BootFlash {
   private reader = new SlipReader()
   private lost = false
+  private timeout = 15_000
+  private ready = false
+  private erased = false
   constructor (private readonly device: USBDevice, private readonly id: string) {}
+
+  async eraseFactory () {
+    if (!this.ready) {
+      throw new Error('请先核对 ESP32-C3 和 Flash 容量')
+    }
+    this.erased = false
+    this.timeout = 120_000
+    try {
+      await this.command(0xd0, words())
+      this.erased = true
+    } finally {
+      this.timeout = 15_000
+    }
+  }
+
+  async writeInitial (at: number, data: Uint8Array, report?: Progress) {
+    const valid = (at === 0 && data.length > 0 && data.length <= 0x80_00)
+      || (at === 0x80_00 && data.length === 4096) || (at === 0x90_00 && data.length === 0x60_00)
+      || (at === 0xf0_00 && data.length === 8192)
+    if (!this.erased || !valid) {
+      throw new Error('已拒绝超出首次刷机范围的写入')
+    }
+    await this.writeBlocks(at, data, report)
+  }
 
   private async timed<T> (promise: Promise<T>) {
     let timer: ReturnType<typeof setTimeout> | undefined
@@ -93,7 +120,7 @@ export class EspBridge implements BootFlash {
           this.lost = true
           void this.device.close().catch(() => {})
           reject(new Error('USB 桥超时，请保持供电并重新连接桥'))
-        }, 15_000)
+        }, this.timeout)
       })])
     } finally {
       clearTimeout(timer)
@@ -125,6 +152,7 @@ export class EspBridge implements BootFlash {
   }
 
   async close () {
+    this.ready = this.erased = false
     if (this.device.opened) await this.device.close().catch(() => {})
   }
 
@@ -143,7 +171,7 @@ export class EspBridge implements BootFlash {
   }
 
   private async receive () {
-    const deadline = Date.now() + 15_000
+    const deadline = Date.now() + this.timeout
     while (!this.reader.pending.length) {
       if (Date.now() > deadline) throw new Error('未收到 ESP 完整应答')
       const { data, status } = await this.timed(this.device.transferIn(bulk, 2048))
@@ -182,6 +210,7 @@ export class EspBridge implements BootFlash {
   }
 
   async start (report: Progress) {
+    this.ready = this.erased = false
     report('进入 ESP32-C3 下载模式')
     await this.control(0x53, 3)
     await wait(400)
@@ -217,6 +246,7 @@ export class EspBridge implements BootFlash {
     const jedec = await this.spiCommand(0x9f, 24)
     if ((jedec >>> 16 & 255) !== 22) throw new Error('未识别到 4 MiB ESP NOR')
     await this.command(0x0b, words(0, 0x400000, 65536, 4096, 256, 65535))
+    this.ready = true
   }
 
   async read (at: number, length: number, report?: Progress) {
@@ -242,6 +272,10 @@ export class EspBridge implements BootFlash {
           [0x360000, 4096], [0x361000, 65536]].some(([base, limit]) => at === base && data.length <= limit!)) {
       throw new Error('已拒绝超出应用槽或 Logo 区的写入')
     }
+    await this.writeBlocks(at, data, report)
+  }
+
+  private async writeBlocks (at: number, data: Uint8Array, report?: Progress) {
     const blockSize = 4096
     await this.command(2, words(data.length, Math.ceil(data.length / blockSize), blockSize, at, 0))
     for (let pos = 0; pos < data.length; pos += blockSize) {
