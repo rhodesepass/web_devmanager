@@ -51,11 +51,12 @@ describe('设备手册', () => {
       ['设备', 'settings'],
       ['连接', 'pairing'],
       ['连接', 'firmware'],
+      ['连接', 'rescue'],
       ['参考', 'development'],
       ['参考', 'epconfig'],
     ])
     const names = (nodes: typeof manualTree): string[] => nodes.flatMap(node => node.kind === 'dir' ? [node.name, ...names(node.children)] : [node.doc.id])
-    expect(names(manualTree)).toEqual(['开始', 'start', 'gestures', '设备', 'media', 'streetpass', 'apps', 'files', 'settings', '连接', 'pairing', 'firmware', '参考', 'development', 'epconfig'])
+    expect(names(manualTree)).toEqual(['开始', 'start', 'gestures', '设备', 'media', 'streetpass', 'apps', 'files', 'settings', '连接', 'pairing', 'firmware', 'rescue', '参考', 'development', 'epconfig'])
     const nested = buildManualTree([
       { dir: ['甲', '子'], id: 'a' },
       { dir: ['甲', '子'], id: 'b' },
@@ -76,6 +77,7 @@ describe('设备手册', () => {
     expect(searchManual('超长按')[0]?.excerpt).toContain('超长按')
     expect(searchManual('刷新匿名id')[0]?.path).toBe('/docs/streetpass#擦身名册与未读角标')
     expect(searchManual('下滑关机')[0]?.path).toBe('/docs/gestures#关机与取消')
+    expect(searchManual('齿轮救援')[0]?.path).toBe('/docs/rescue')
   })
 
   it('十套通行证都有独立的配置、预览、字段表和可搜索入口', () => {
