@@ -148,6 +148,25 @@ describe('USB 外设传输', () => {
     expect(controlTransferOut).toHaveBeenCalledOnce()
   })
 
+  it('等待下载模式稳定再设 115200，桥端恢复失败时不重复复位或发送 ROM 数据', async () => {
+    const controlTransferOut = vi.fn().mockResolvedValueOnce({ status: 'ok' }).mockResolvedValueOnce({ status: 'stall' })
+    const transferOut = vi.fn()
+    const bridge = new EspBridge({ controlTransferOut, transferOut } as unknown as USBDevice, '')
+    vi.useFakeTimers()
+    try {
+      const result = expect(bridge.start(vi.fn())).rejects.toThrow('0x54/0')
+      await vi.advanceTimersByTimeAsync(399)
+      expect(controlTransferOut).toHaveBeenCalledOnce()
+      await vi.advanceTimersByTimeAsync(1)
+      await result
+      expect(controlTransferOut.mock.calls.map(([q]) => [q.request, q.index])).toEqual([[0x53, 3], [0x54, 0]])
+      expect(transferOut).not.toHaveBeenCalled()
+      await expect(bridge.eraseFactory()).rejects.toThrow('先核对')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('ROM 同步超时后只重试一次握手', async () => {
     const id = 'EP-' + 'b'.repeat(32)
     const d = {
