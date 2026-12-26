@@ -51,6 +51,10 @@ export async function publish (c: DeviceClient, storage: MaterialStorage, items:
       keeping = false
     }
   }, 4000)
+  const end = () => {
+    clearInterval(timer)
+    return manage(c, op, { action: 'end', batch })
+  }
   try {
     for (const [i, item] of items.entries()) {
       const prefix = `${i + 1}/${items.length} · ${item.name}`
@@ -61,7 +65,7 @@ export async function publish (c: DeviceClient, storage: MaterialStorage, items:
       const files = []
       for (const f of item.files) {
         files.push({ path: f.name, size: f.data.length, sha256: await digest(f.data) })
-        await c.filePut(new File([new Uint8Array(f.data)], f.name), root + '/data/' + f.name, (n, t) => report(prefix + ' · ' + f.name, n, t), batch)
+        await c.filePut(new File([new Uint8Array(f.data)], f.name), root + '/data/' + f.name, (n, t) => report(prefix + ' · ' + f.name, n, t), { batch })
       }
       await c.filePut(new File([JSON.stringify({ files })], 'manifest.json'), root + '/manifest.json')
       report(prefix + ' · 设备校验与发布', 0, 0)
@@ -70,10 +74,11 @@ export async function publish (c: DeviceClient, storage: MaterialStorage, items:
       await poll(c, op, job)
       done?.(item.uuid)
     }
-  } finally {
-    clearInterval(timer)
-    await manage(c, op, { action: 'end', batch })
+  } catch (error) {
+    await end().catch(() => {})
+    throw error
   }
+  await end()
 }
 export async function exportOperator (c: DeviceClient, item: Operator, report: Report) {
   const job = newId()

@@ -17,6 +17,7 @@ export default defineConfig({
       'src/config/**/*.test.ts',
       'src/utils/sharedMaterials.test.ts',
       'src/flash/**/*.test.ts',
+      'src/usb/**/*.test.ts',
       'src/device/**/*.test.ts',
       'src/composables/useDevice.test.ts',
     ],

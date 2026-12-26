@@ -16,15 +16,16 @@ export class UsbTransport {
   private requestId = 0
   private timeout = DEFAULT_TIMEOUT
   private disconnectCb: DisconnectCallback | null = null
+  private closed = true
 
   private onUsbDisconnect = (event: USBConnectionEvent) => {
     if (event.device === this.device) {
-      this.disconnectCb?.()
+      this.invalidate()
     }
   }
 
   get isConnected (): boolean {
-    return this.device?.opened ?? false
+    return !this.closed && this.device.opened
   }
 
   get deviceInfo (): { vendorId: number; productId: number; serialNumber: string } | null {
@@ -73,11 +74,13 @@ export class UsbTransport {
     this.rxLength = 0
     this.pendingRead = null
     this.requestId = 0
+    this.closed = false
 
     navigator.usb.addEventListener('disconnect', this.onUsbDisconnect)
   }
 
   async disconnect (): Promise<void> {
+    this.closed = true
     navigator.usb.removeEventListener('disconnect', this.onUsbDisconnect)
     try {
       if (this.device?.opened) {
@@ -99,10 +102,18 @@ export class UsbTransport {
   }
 
   async sendFrame (type: MsgType, payload: Uint8Array<ArrayBufferLike> = new Uint8Array(0), reqId?: number): Promise<number> {
+    if (this.closed) {
+      throw new Error('设备已断开')
+    }
     const id = reqId ?? this.nextId()
     logUsbProtocolFrame('TX', { type, requestId: id, flags: 0, payload })
     const frame = encodeFrame(type, id, payload)
-    await this.writeAll(frame)
+    try {
+      await this.writeAll(frame)
+    } catch (error) {
+      this.invalidate()
+      throw error
+    }
     return id
   }
 
@@ -114,11 +125,17 @@ export class UsbTransport {
     try {
       return await this.recvFrameInner()
     } catch (error) {
-      // 读超时/传输失败:缓冲里的半截帧已不可信——断帧的前缀带着真 MAGIC,
-      // 后续字节会恰好补进 plen 字段拼出"看似合法"的巨长帧头,resync 识别
-      // 不了,只会一轮轮空等超时(对齐固件的 FRAME_STALE 整体丢弃)
-      this.rxLength = 0
+      this.invalidate()
       throw error
+    }
+  }
+
+  private invalidate (): void {
+    // 收发中断后，排队的暂存清理和批次续期不能接在残帧后继续写。
+    if (!this.closed) {
+      this.closed = true
+      this.rxLength = 0
+      this.disconnectCb?.()
     }
   }
 
@@ -227,7 +244,7 @@ export class UsbTransport {
       const result = await this.withTimeout(
         this.device.transferOut(this.epOut, data.slice(bulkEnd)), 'write-tail',
       )
-      if (result.status !== 'ok') {
+      if (result.status !== 'ok' || result.bytesWritten !== 1) {
         throw new Error(`USB write failed: ${result.status}`)
       }
     }
@@ -261,9 +278,7 @@ export class UsbTransport {
     await this.withTimeout(this.pendingRead!, 'read')
   }
 
-  /** 保证有一笔在途 transferIn,不等它完成。上次超时遗留的 transferIn 可能仍挂在
-   * 内核队列里,设备下一批数据会先落进它;必须复用,再发一个只会两边互相偷字节、
-   * 永久失步。 */
+  /** 必须复用预读 ZLP 的 transferIn，否则两次读可能分别取走响应帧的一部分。 */
   private ensurePendingRead (needed: number): void {
     if (this.pendingRead) {
       return

@@ -1,4 +1,5 @@
 import type { CommandResult, KvMap, MsgType } from '@/protocol'
+import type { UploadOptions } from '@/usb/client'
 
 export interface DeviceCapabilities {
   transport: 'usb'
@@ -13,7 +14,7 @@ export interface DeviceClient {
   devinfo: () => Promise<KvMap>
   fileList: (path: string) => Promise<{ files: string[], dirs: string[] }>
   fileStat: (path: string) => Promise<KvMap>
-  filePut: (file: File, remotePath: string, onProgress?: (sent: number, total: number) => void, batch?: string) => Promise<void>
+  filePut: (file: File, remotePath: string, onProgress?: (sent: number, total: number) => void, options?: UploadOptions) => Promise<void>
   fileGet: (remotePath: string, onProgress?: (got: number, total: number) => void) => Promise<Uint8Array>
   fileDelete: (path: string) => Promise<void>
   fileRename: (from: string, to: string) => Promise<void>

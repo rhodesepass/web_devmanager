@@ -1,6 +1,7 @@
-import { ref, computed, getCurrentScope, onScopeDispose, watch, type Ref } from 'vue'
-import JSZip from 'jszip'
 import type { DeviceClient } from '@/device/types'
+import JSZip from 'jszip'
+import { computed, getCurrentScope, onScopeDispose, type Ref, ref, watch } from 'vue'
+import { UploadUnconfirmedError } from '@/usb/client'
 import { assertStorageCapacity, storageOfPath } from '@/utils/deviceStorage'
 import { useNotifications } from './useNotifications'
 import { useTransferLock } from './useTransferLock'
@@ -151,8 +152,12 @@ export function useFileBrowser (client: Ref<DeviceClient | null>) {
       })
       notify(`已上传: ${file.name}`, 'success')
       needRefresh = true
-    } catch (e: any) {
-      notify(`上传失败: ${e.message}`, 'error')
+    } catch (error) {
+      if (error instanceof UploadUnconfirmedError) {
+        notify(error.message, 'warning')
+      } else {
+        notify(`上传失败: ${error instanceof Error ? error.message : error}`, 'error')
+      }
     } finally {
       uploading.value = false
       uploadProgress.value = 0
@@ -191,8 +196,12 @@ export function useFileBrowser (client: Ref<DeviceClient | null>) {
       }
       notify(`已上传文件夹：${files.length} 个文件`, 'success')
       needRefresh = true
-    } catch (e: any) {
-      notify(`上传文件夹失败: ${e.message}`, 'error')
+    } catch (error) {
+      if (error instanceof UploadUnconfirmedError) {
+        notify(error.message, 'warning')
+      } else {
+        notify(`上传文件夹失败: ${error instanceof Error ? error.message : error}`, 'error')
+      }
     } finally {
       uploading.value = false
       uploadProgress.value = 0

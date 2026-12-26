@@ -10,6 +10,10 @@ const MSG_TYPE_NAMES: Record<number, string> = {
   [MsgType.FILE_PUT_BEGIN]: 'FILE_PUT_BEGIN',
   [MsgType.FILE_PUT_CHUNK]: 'FILE_PUT_CHUNK',
   [MsgType.FILE_PUT_END]: 'FILE_PUT_END',
+  [MsgType.PUT_BEGIN_V2]: 'PUT_BEGIN_V2',
+  [MsgType.PUT_CHUNK_V2]: 'PUT_CHUNK_V2',
+  [MsgType.PUT_END_V2]: 'PUT_END_V2',
+  [MsgType.PUT_CANCEL_V2]: 'PUT_CANCEL_V2',
   [MsgType.FILE_GET]: 'FILE_GET',
   [MsgType.FILE_LIST]: 'FILE_LIST',
   [MsgType.FILE_DELETE]: 'FILE_DELETE',
@@ -100,7 +104,9 @@ export function logUsbProtocolFrame (direction: 'TX' | 'RX', frame: Pick<Frame, 
   if (!import.meta.env.DEV) return
 
   const type = frame.type
-  const summary = decodePayloadSummary(type, frame.payload)
+  // 上传应答和分块都可能带有本次上传的会话标识。
+  const hidePayload = type === MsgType.STATUS || (type >= MsgType.PUT_BEGIN_V2 && type <= MsgType.PUT_CANCEL_V2)
+  const summary = hidePayload ? undefined : decodePayloadSummary(type, frame.payload)
   const label = `[USB ${direction}] ${msgTypeName(type)}`
 
   console.groupCollapsed(

@@ -1,13 +1,34 @@
-import {
-  MsgType,
-  encodeKv,
-  decodeKv,
-  encodeCommandExec,
-  decodeCommandResult,
-} from '@/protocol'
-import { DEFAULT_FILE_CHUNK, DOWNLOAD_SEGMENT, MAX_PAYLOAD } from './constants'
-import { UsbTransport } from './transport'
-import type { KvMap, CommandResult, Frame } from '@/protocol'
+import type { UsbTransport } from './transport'
+import type { CommandResult, Frame, KvMap } from '@/protocol'
+import { sha256 } from '@noble/hashes/sha2'
+import { decodeCommandResult, decodeKv, encodeCommandExec, encodeKv, MsgType } from '@/protocol'
+import { DEFAULT_FILE_CHUNK, DOWNLOAD_SEGMENT, MAX_PAYLOAD, USB_REQUEST_CHUNK } from './constants'
+
+const CHECKED_PREFIX = 20
+
+export interface UploadOptions {
+  batch?: string
+  preparedStorage?: 'nand' | 'sd'
+}
+
+class DeviceError extends Error {}
+
+export class UploadUnconfirmedError extends Error {
+  constructor (path: string, cause: unknown) {
+    super(`上传结果待确认，请核对目标文件后再重试（${path}）`, { cause })
+  }
+}
+
+function uploadPayload (session: Uint8Array, offset: number, bytes: Uint8Array) {
+  const prefix = session.length === 4 ? 4 : CHECKED_PREFIX
+  const payload = new Uint8Array(prefix + bytes.length)
+  payload.set(session)
+  if (prefix === CHECKED_PREFIX) {
+    new DataView(payload.buffer).setBigUint64(12, BigInt(offset), true)
+  }
+  payload.set(bytes, prefix)
+  return payload
+}
 
 export class UsbResponderClient {
   constructor (readonly transport: UsbTransport) {}
@@ -67,52 +88,92 @@ export class UsbResponderClient {
     file: File,
     remotePath: string,
     onProgress?: (sent: number, total: number) => void,
-    batch?: string,
+    options?: UploadOptions,
   ): Promise<void> {
-    return this.mutex.runExclusive(() => this.filePutImpl(file, remotePath, onProgress, batch))
+    return this.mutex.runExclusive(() => this.filePutImpl(file, remotePath, onProgress, options))
   }
 
   private async filePutImpl (
     file: File,
     remotePath: string,
     onProgress?: (sent: number, total: number) => void,
-    batch?: string,
+    { batch, preparedStorage }: UploadOptions = {},
   ): Promise<void> {
+    const hello = await this.requestKv(MsgType.HELLO, new Uint8Array())
+    const checked = hello.file_put === 'offset-sha256'
+    const items: [string, string][] = [['path', remotePath]]
     const parent = parentDir(remotePath)
-    if (parent) {
+    if (preparedStorage) {
+      // 暂存目录由包管理器创建。拔卡后不能在另一张卡上补建旧作业的目录。
+      items.push(['desire_storage', preparedStorage])
+    } else if (parent) {
       await this.dirMkdirImpl(parent, true)
     }
 
     const rid = this.transport.nextId()
-
-    // FILE_PUT_BEGIN
-    const beginPayload = encodeKv([['path', remotePath]])
-    await this.transport.sendFrame(MsgType.FILE_PUT_BEGIN, beginPayload, rid)
-    await this.expectKv(rid)
-
-    let lease = Date.now()
-    let offset = 0
-    while (offset < file.size) {
-      if (batch && Date.now() - lease >= 4000) {
-        await this.exchangeImpl(MsgType.OPERATOR_MANAGE, JSON.stringify({ action:'keep', batch }))
-        lease = Date.now()
+    await this.transport.sendFrame(checked ? MsgType.PUT_BEGIN_V2 : MsgType.FILE_PUT_BEGIN, encodeKv(items), rid)
+    const begin = await this.expectKv(rid)
+    const session = new Uint8Array(checked ? 12 : 4)
+    const view = new DataView(session.buffer)
+    view.setUint32(0, rid, true)
+    if (checked) {
+      if (!begin.token || !/^[\da-f]{16}$/i.test(begin.token) || begin.token === '0000000000000000') {
+        throw new Error('USB 上传会话无效，请重新连接设备')
       }
-      const slice = file.slice(offset, offset + DEFAULT_FILE_CHUNK)
-      const bytes = new Uint8Array(await slice.arrayBuffer())
-      const chunk = new Uint8Array(4 + bytes.length)
-      new DataView(chunk.buffer).setUint32(0, rid, true)
-      chunk.set(bytes, 4)
-      await this.transport.sendFrame(MsgType.FILE_PUT_CHUNK, chunk, rid)
-      await this.expectKv(rid)
-      offset += DEFAULT_FILE_CHUNK
-      onProgress?.(Math.min(offset, file.size), file.size)
+      view.setBigUint64(4, BigInt('0x' + begin.token), true)
     }
 
-    // FILE_PUT_END
-    const endPayload = new Uint8Array(4)
-    new DataView(endPayload.buffer).setUint32(0, rid, true)
-    await this.transport.sendFrame(MsgType.FILE_PUT_END, endPayload, rid)
-    await this.expectKv(rid)
+    const hash = checked ? sha256.create() : undefined
+    const chunkSize = checked ? USB_REQUEST_CHUNK - CHECKED_PREFIX : DEFAULT_FILE_CHUNK
+    let lease = Date.now()
+    let offset = 0
+    let atBoundary = true
+    try {
+      while (offset < file.size) {
+        if (batch && Date.now() - lease >= 4000) {
+          atBoundary = false
+          const reply = await this.exchangeImpl(MsgType.OPERATOR_MANAGE, JSON.stringify({ action: 'keep', batch }))
+          atBoundary = true
+          const result = JSON.parse(reply)
+          if (result.error) {
+            throw new Error(result.message || '作业失败')
+          }
+          lease = Date.now()
+        }
+        const end = Math.min(offset + chunkSize, file.size)
+        const bytes = new Uint8Array(await file.slice(offset, end).arrayBuffer())
+        if (bytes.length !== end - offset) {
+          throw new Error('文件读取不完整，请重新选择文件')
+        }
+        const chunk = uploadPayload(session, offset, bytes)
+        atBoundary = false
+        const id = checked ? this.transport.nextId() : rid
+        await this.transport.sendFrame(checked ? MsgType.PUT_CHUNK_V2 : MsgType.FILE_PUT_CHUNK, chunk, id)
+        await this.expectKv(id)
+        atBoundary = true
+        hash?.update(bytes)
+        offset += bytes.length
+        onProgress?.(offset, file.size)
+      }
+    } catch (error) {
+      // WebUSB 超时会重置端点。半帧后不能追加取消帧，也不能沿用原会话重发。
+      if (checked && atBoundary) {
+        await this.requestKv(MsgType.PUT_CANCEL_V2, session).catch(() => {})
+      }
+      throw error
+    }
+
+    const endPayload = hash ? uploadPayload(session, offset, hash.digest()) : session
+    const id = checked ? this.transport.nextId() : rid
+    try {
+      await this.transport.sendFrame(checked ? MsgType.PUT_END_V2 : MsgType.FILE_PUT_END, endPayload, id)
+      await this.expectKv(id)
+    } catch (error) {
+      if (error instanceof DeviceError) {
+        throw error
+      }
+      throw new UploadUnconfirmedError(remotePath, error)
+    }
   }
 
   private async fileGetFrame (items: [string, string][]): Promise<Uint8Array> {
@@ -230,12 +291,13 @@ export class UsbResponderClient {
       if (frame.type === MsgType.ERROR) {
         const kv = decodeKv(frame.payload)
         const message = kv.message ?? 'unknown error'
-        // 设备端 message 文本一般不稳定,仅这条语义固定(PROTOCOL.md §7),译成用户可读提示
-        throw new Error(
-          message === 'insufficient storage: keep 5MB free'
-            ? '设备存储空间不足（需保留 5MB 空闲），请清理后重试'
-            : message,
-        )
+        if (message.endsWith('upload target busy')) {
+          throw new DeviceError('上传目标正在使用，请稍后重试')
+        }
+        if (message.endsWith('insufficient storage: keep 5MB free')) {
+          throw new DeviceError('设备空间不足，上传后需留出 5 MiB')
+        }
+        throw new DeviceError(message)
       }
       if (frame.type !== expected) {
         throw new Error(`unexpected response type: ${frame.type}`)

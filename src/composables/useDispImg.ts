@@ -5,6 +5,7 @@ import {
   type DispImgInfo,
   type DispImgTransferProgress,
 } from '@/types/dispimg'
+import { UploadUnconfirmedError } from '@/usb/client'
 import { assertStorageCapacity, storageOfPath } from '@/utils/deviceStorage'
 import { isJpegName } from '@/utils/dispImgProcess'
 import { triggerBlobDownload } from '@/utils/zipMaterial'
@@ -174,8 +175,11 @@ export function useDispImg () {
       )
       needRefresh = true
     } catch (error: unknown) {
-      const msg = error instanceof Error ? error.message : String(error)
-      notify(`上传失败: ${msg}`, 'error')
+      if (error instanceof UploadUnconfirmedError) {
+        notify(error.message, 'warning')
+      } else {
+        notify(`上传失败: ${error instanceof Error ? error.message : error}`, 'error')
+      }
       throw error
     } finally {
       transferring.value = false
