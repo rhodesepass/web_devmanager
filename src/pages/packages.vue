@@ -212,10 +212,12 @@
   }
   function show (r: Job) {
     receipt.value = `${r.package || ''}　${r.currentVersion || '未安装'} → ${r.version || '—'}　${r.downgrade ? '降级' : '作业成功'}`
+    if (r.reloadPending && r.message) receipt.value += '　' + r.message
   }
   async function load (c: DeviceClient) {
     const result = await catalog(c)
     if (device.value !== c) return
+    if (result.sdBoot !== data.value?.sdBoot || result.sdMount !== data.value?.sdMount) storage.value = 'nand'
     data.value = result
     selectVersions()
     for (const { iconVersion: key } of items.value) {
@@ -227,14 +229,22 @@
   function refresh () {
     void task(load)
   }
+  async function reloadCatalog (c: DeviceClient) {
+    if (device.value !== c) return
+    // 已完成的作业会改变目录。后续读取失败也不能继续操作旧列表。
+    data.value = undefined
+    releaseIcons()
+    await load(c)
+  }
   function install (action: 'plan' | 'install' | 'repair') {
     const p = pkg.value
-    if (!p || mismatch.value || !data.value) return
+    const snapshot = data.value
+    if (!p || mismatch.value || !snapshot) return
     const disk = storage.value
     const preview = action === 'plan'
     if (!confirm(`${preview ? '上传并预检' : '安装'} ${p.name} ${p.version} 到 ${disk.toUpperCase()}？${preview ? '不会修改已装版本。' : '请仅安装可信来源的包。'}`)) return
     void task(async c => {
-      const submitAction = (approval: Record<string, string | boolean>) => submit(c, scope.value, disk, action, p.file, approval, lock.update, remember)
+      const submitAction = (approval: Record<string, string | boolean>) => submit(c, snapshot, scope.value, disk, action, p.file, approval, lock.update, remember)
       let r = await submitAction({ targetPackage: p.package, targetVersion: p.version })
       if (r.error && r.downgrade) {
         if (!r.currentVersion || r.version !== p.version || r.package !== p.package) throw new Error('设备返回的降级目标不匹配')
@@ -246,15 +256,18 @@
       if (r.error) throw new Error(r.message)
       show(r)
       if (!preview) {
-        clear(); await load(c)
+        clear()
+        await reloadCatalog(c)
       }
     }, preview ? '设备预检' : '处理软件包')
   }
   function remove (item: Item) {
+    const snapshot = data.value
+    if (!snapshot || !snapshot.items.includes(item)) return
     if (!confirm(`移除 ${item.name} ${item.version}（${item.source}）？`)) return
     void task(async c => {
-      show(await submit(c, scope.value, item.source === 'sd' ? 'sd' : 'nand', 'remove', undefined, { id: item.id, targetPackage: item.package, targetVersion: item.version }, lock.update, remember))
-      await load(c)
+      show(await submit(c, snapshot, scope.value, item.source === 'sd' ? 'sd' : 'nand', 'remove', undefined, { id: item.id, targetPackage: item.package, targetVersion: item.version }, lock.update, remember))
+      await reloadCatalog(c)
     }, '移除软件包')
   }
   function prefer (item: Item) {
@@ -265,7 +278,8 @@
   }
   function query () {
     void task(async c => {
-      show(await poll(c, MsgType.PACKAGE_MANAGE, lastJob.value)); await load(c)
+      show(await poll(c, MsgType.PACKAGE_MANAGE, lastJob.value))
+      await reloadCatalog(c)
     })
   }
   function releaseIcons () {

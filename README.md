@@ -28,6 +28,8 @@ npm run dev
 ## 代码入口
 
 - `src/device` 实现系统包、应用、设置、干员和擦身协议。`src/usb` 保证 EPAS 帧请求串行化。`epnbmc ble` 是 Linux 通过本地驱动调用 BMC 的命令，网页无需蓝牙权限。
+- 每个文件上传前用 `HELLO` 查询能力。有 `file_put=offset-sha256` 时按偏移发送分块，逐帧确认并提交总长度和 SHA-256。读取本地文件或进度回调中断时尝试取消。WebUSB 超时会重置设备，网页不重发分块或结束请求。旧服务继续使用顺序上传。运行 `npm test -- src/usb/client.test.ts src/device/packages.test.ts` 检查两种协议和软件包暂存。
+- 安装到 SD 卡或移除卡上的应用时，使用用户选定应用目录中的 `sdBoot` 和 `sdMount` 核对准备记录。SD 安装包必须暂存在 `/sd/.epass/packages/.jobs/<作业号>/image.eppk`。作业提交前失败时尝试释放暂存，提交后通过原作业号查询。
 - `src/manual/` 是随站点打包的可信文档。子目录去掉开头的 `NN-` 后成为右侧面板里的目录树，可以继续嵌套；`NN-topic.md` 用一级标题做篇名，`topic` 仍是 `/docs/topic` 的直达 id。截图放在 `src/manual/screens/`。右上角打开文档，宽屏挤在当前功能页右边，窄屏铺满顶栏以下。搜索在构建时打进页面，不请求服务器。只渲染仓库中的 Markdown。
 - `/app` 供管理 APP 和快速上手扫码；`/pair#v=1&mode=…` 处理 ap、sta 和 ble。配对参数在 Vue Router 初始化前移出地址栏，不写入持久存储。Android App Links 通过 `/.well-known/assetlinks.json` 校验证书，网页回落到指定包名的 Intent，安装区链接不带凭据。安装包与版本信息从 [Next Android 清单](https://epmanifest.iccmc.cc/android/manifest.json) 读取。
 - `/materials/share` 只读取 [Next 素材清单](https://epmanifest.iccmc.cc/operators/next/manifest.json)，按清单地址解析封面、缩略图和循环预览。Android 原生界面共用此清单。新素材写 epconfig v3。

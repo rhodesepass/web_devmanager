@@ -1,7 +1,7 @@
 import type { DeviceClient } from './types'
 import { MsgType } from '@/protocol'
 import { assertStorageCapacity } from '@/utils/deviceStorage'
-import { digest, manage, newId, poll, readJson, relative, run } from './next'
+import { digest, manage, newId, poll, readJson, run } from './next'
 
 export const defaultSource = 'https://epmanifest.iccmc.cc/eprv/manifest.json'
 export type Scope = 'system' | 'app'
@@ -10,7 +10,12 @@ export interface Item {
   source: string, selected: boolean, state: string, running: boolean, uuid?: string, iconVersion?: string
 }
 export interface Catalog {
-  schema: number, firmware: Record<string, string | number | boolean>, abi: number, items: Item[], sdMount: number
+  schema: number
+  firmware: Record<string, string | number | boolean>
+  abi: number
+  items: Item[]
+  sdMount: number
+  sdBoot?: string
 }
 interface Artifact { path: string, bytes: number, sha256: string }
 export interface Version {
@@ -64,23 +69,49 @@ export async function catalog (c: DeviceClient) {
   }
   return data
 }
-export async function submit (c: DeviceClient, scope: Scope, storage: 'nand' | 'sd', action: 'plan' | 'install' | 'repair' | 'remove',
-  file: File | undefined, extra: Record<string, string | boolean>, update: (message: string, n?: number, total?: number) => void, remember: (job: string) => void) {
+
+function sdIdentity ({ sdMount, sdBoot }: Pick<Catalog, 'sdMount' | 'sdBoot'>) {
+  // 与设备目录中带换行的 boot_id 原文比较，重启后挂载号可能重复。
+  if (!Number.isSafeInteger(sdMount) || sdMount <= 0 || typeof sdBoot !== 'string' || !/^[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}\n$/.test(sdBoot)) {
+    throw new Error('设备已重启或 SD 卡已改变，请刷新后重新选择。')
+  }
+  return { mount: sdMount, boot: sdBoot }
+}
+
+export async function submit (c: DeviceClient, snapshot: Pick<Catalog, 'sdMount' | 'sdBoot'>, scope: Scope, storage: 'nand' | 'sd',
+  action: 'plan' | 'install' | 'repair' | 'remove', file: File | undefined, extra: Record<string, string | boolean>,
+  update: (message: string, n?: number, total?: number) => void, remember: (job: string) => void) {
   const op = MsgType.PACKAGE_MANAGE
-  const opts = { job: newId(), storage, scope }
+  const card = storage === 'sd' ? sdIdentity(snapshot) : undefined
+  const opts = { job: newId(), storage, scope, ...card }
   if (file) {
-    await assertStorageCapacity(c, 'nand', file.size)
+    await assertStorageCapacity(c, storage, file.size)
   }
-  const prepared = await manage(c, op, { ...opts, action: 'prepare' })
-  if (file) {
-    const path = relative(prepared.stage || '')
-    if (path !== 'overlay/persist/packages/jobs/' + opts.job + '/image.eppk') {
-      throw new Error('包管理器暂存路径不匹配')
+  const prepared = await manage(c, op, { ...opts, action: 'prepare', bytes: file?.size })
+  try {
+    const dir = '/overlay/persist/packages/jobs/' + opts.job
+    if (card) {
+      // 旧版 prepare 可能忽略传入的挂载标识，核对工作进程实际读取的记录。
+      const record = await readJson<Record<string, unknown>>(c, dir + '/request.json')
+      if (record.job !== opts.job || record.action !== 'prepare' || record.scope !== scope
+        || record.storage !== storage || record.mount !== card.mount || record.boot !== card.boot) {
+        throw new Error('设备已重启或 SD 卡已改变，请刷新后重新选择。')
+      }
     }
-    await c.filePut(file, path, (n, total) => update('正在传输 ' + file.name, n, total))
+    if (file) {
+      const path = (card ? '/sd/.epass/packages/.jobs/' + opts.job : dir) + '/image.eppk'
+      if (prepared.stage !== path) {
+        throw new Error('设备返回的安装暂存位置不正确，请更新设备固件后重试。')
+      }
+      await c.filePut(file, path.slice(1), (n, total) => update('正在传输 ' + file.name, n, total), { preparedStorage: storage })
+    }
+    update('等待设备校验与作业回执', 0, 0)
+    remember(opts.job)
+  } catch (error) {
+    // 发出安装请求后，回执丢失也可能已有工作进程在使用暂存包。
+    await manage(c, op, { ...opts, action: 'discard' }).catch(() => {})
+    throw error
   }
-  update('等待设备校验与作业回执', 0, 0)
-  remember(opts.job)
-  await manage(c, op, { ...opts, ...extra, action })
+  await manage(c, op, { ...extra, ...opts, action })
   return poll(c, op, opts.job)
 }

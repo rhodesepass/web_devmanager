@@ -1,5 +1,5 @@
 import type { DeviceClient } from './types'
-import type { MsgType } from '@/protocol'
+import { MsgType } from '@/protocol'
 
 export const utf8 = new TextEncoder()
 export const decode = (bytes: Uint8Array) => new TextDecoder().decode(bytes)
@@ -48,6 +48,11 @@ export async function readJson<T> (c: DeviceClient, path: string): Promise<T> {
 }
 
 export interface Job {
+  job?: string
+  request?: { storage?: string }
+  recoveryRequired?: boolean
+  activated?: boolean
+  reloadPending?: boolean
   error?: number
   message?: string
   pending?: boolean
@@ -62,6 +67,22 @@ export interface Job {
 
 export async function manage (c: DeviceClient, op: MsgType, body: Record<string, unknown>): Promise<Job> {
   const result: Job = JSON.parse(await c.exchange(op, JSON.stringify(body)))
+  if (op === MsgType.PACKAGE_MANAGE) {
+    if (body.action === 'poll' && result.job !== body.job) {
+      throw new Error('作业状态不完整')
+    }
+    if (result.recoveryRequired || result.activated === false) {
+      throw new Error(result.message || '作业失败')
+    }
+    if ((result.request?.storage ?? body.storage) === 'sd') {
+      if (result.error === 116 || result.error === 19) {
+        throw new Error('设备已重启或 SD 卡已改变，请刷新后重新选择。')
+      }
+      if (result.error === 28) {
+        throw new Error('SD 卡空间不足，请为安装包和解包文件留出空间。')
+      }
+    }
+  }
   if (result.error && !(result.downgrade && result.error === 114)) {
     throw new Error(result.error === 93 ? '平台、架构或 ABI 与设备不匹配' : `${result.message || '作业失败'} (errno ${result.error})`)
   }
